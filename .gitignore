@@ -1,0 +1,25 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+
+# Compiled binaries & MSVC artifacts
+*.exe
+*.obj
+*.o
+*.lib
+*.a
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.nativecodeanalysis.xml
+*.tmp
+
+# Machine-specific IDE / language server configs
+.vs/
+.vscode/
+.cache/
+.clangd
+compile_commands.json
