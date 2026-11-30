@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug PlaylistApp",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Debug/PlaylistApp.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/Debug"
+    },
+    {
+      "name": "Debug PlaylistTests",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Debug/PlaylistTests.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/build/Debug"
+    }
+  ]
+}

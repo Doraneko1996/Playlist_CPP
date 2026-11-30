@@ -1,22 +1,8 @@
-// ============================================================================
-// FILE: Playlist.cpp
-// MỤC ĐÍCH: Cài đặt chi tiết toàn bộ thuật toán trên Danh sách liên kết đôi vòng
-//           (Circular Doubly Linked List) bằng con trỏ thuần.
-//
-// GHI CHÚ KÝ HIỆU C++ CHO NGƯỜI MỚI HỌC:
-// - Toán tử `->` (mũi tên): Dùng khi biến bên trái là CON TRỎ trỏ tới struct/class.
-//   Ví dụ `current->next` nghĩa là "truy cập vào trường `next` của node mà
-//   con trỏ `current` đang trỏ tới" (tương đương `(*current).next`).
-// - Toán tử `new`: Xin cấp phát một vùng nhớ mới trên Heap (bộ nhớ động) để
-//   giữ lại dữ liệu lâu dài ngay cả khi hàm hiện tại kết thúc.
-// - Toán tử `delete`: Trả lại vùng nhớ đã xin bằng `new` về cho hệ điều hành.
-//   Nếu quên `delete`, chương trình sẽ bị Rò rỉ bộ nhớ (Memory Leak).
-// ============================================================================
-
 #include "Playlist.h"
 
 #include <utility>
 
+// Khởi tạo danh sách rỗng; mặc định bật lặp vòng, tắt ngẫu nhiên và seed RNG từ phần cứng
 Playlist::Playlist()
     : head(nullptr),
       current(nullptr),
@@ -24,42 +10,26 @@ Playlist::Playlist()
       size(0),
       isRepeatAll(true),
       isShuffle(false),
-      rng(std::random_device{}()) {
-    // Khi mới tạo Playlist:
-    // - Chưa có bài nào nên cả `head` và `current` đều là `nullptr`.
-    // - `size = 0`, bật sẵn `isRepeatAll = true`, tắt `isShuffle = false`.
-    // - `rng` được gieo hạt (seed) ngẫu nhiên từ phần cứng (`std::random_device`).
-}
+      rng(std::random_device{}()) {}
 
+// Giải phóng toàn bộ các node đã cấp phát khi hủy đối tượng Playlist
 Playlist::~Playlist() {
-    // Hàm hủy tự động giải phóng mọi SongNode còn tồn tại trong RAM
-    // khi đối tượng Playlist bị hủy (ví dụ khi người dùng đóng cửa sổ).
     clear();
 }
 
+// Lưu callback để thông báo cho tầng audio trước khi xóa node current
 void Playlist::setOnBeforeDeleteCurrent(std::function<void(const SongNode*)> callback) {
-    // Dùng `std::move` để chuyển quyền sở hữu hàm callback vào biến thành viên gọn nhẹ.
     onBeforeDeleteCurrent = std::move(callback);
 }
 
-// ============================================================================
-// CHỨC NĂNG 1: THÊM BÀI HÁT VÀO CUỐI DANH SÁCH VÒNG (`addSong`)
-// Độ phức tạp thời gian: O(1) — luôn thực hiện số bước cố định dù có 10 hay 10.000 bài!
-// Lý do: Vì có liên kết vòng đôi, bài cuối cùng chính là `head->prev`, không cần duyệt.
-// ============================================================================
+// Thêm một bài mới vào cuối vòng (ngay trước head) để giữ đúng thứ tự thêm vào
 SongNode* Playlist::addSong(const std::string& title, const std::string& filePath) {
-    // Bước 1: Cấp phát động một Node mới trên vùng nhớ Heap bằng từ khóa `new`.
-    // Biến `newNode` chỉ là một con trỏ giữ ĐỊA CHỈ của Node vừa tạo ra.
     SongNode* newNode = new SongNode(title, filePath);
 
-    // TRƯỜNG HỢP BIÊN 1: Danh sách đang RỖNG (`head == nullptr`)
+    // Trường hợp danh sách đang rỗng: node đầu tiên tự trỏ next/prev về chính nó để khép vòng
     if (head == nullptr) {
-        // Vì chỉ có duy nhất 1 bài hát, vòng tròn khép kín bằng cách cho bài đó
-        // tự trỏ `next` và `prev` về CHÍNH NÓ (`newNode`).
         newNode->next = newNode;
         newNode->prev = newNode;
-
-        // Node đầu tiên này vừa là bài đầu (`head`), vừa là bài hiện tại (`current`).
         head = newNode;
         current = newNode;
         size = 1;
@@ -67,97 +37,62 @@ SongNode* Playlist::addSong(const std::string& title, const std::string& filePat
         return newNode;
     }
 
-    // TRƯỜNG HỢP 2: Danh sách ĐÃ CÓ ÍT NHẤT 1 BÀI (`head != nullptr`)
-    // Trong danh sách liên kết đôi vòng, bài đứng ngay trước `head` chính là bài CUỐI (`tail`).
+    // Gắn hai đầu của newNode vào giữa tail cũ và head trước khi cập nhật tail->next và head->prev
     SongNode* tail = head->prev;
-
-    // QUY TẮC VÀNG KHI NỐI CON TRỎ:
-    // Luôn nối các dây của `newNode` TRƯỚC, rồi mới sửa dây của `tail` và `head` SAU!
-    // Tại sao? Vì nếu ta vội gán `head->prev = newNode` trước khi lấy `tail = head->prev`
-    // (hoặc trước khi nối `newNode->prev = tail`), ta sẽ ĐÁNH MẤT địa chỉ của `tail` cũ!
-
-    // Bước A: Gắn 2 đầu dây của `newNode` vào giữa `tail` (bên trái) và `head` (bên phải).
-    newNode->next = head; // Sau bài mới thêm (cuối mới) phải vòng về `head`.
-    newNode->prev = tail; // Trước bài mới thêm là `tail` cũ.
-
-    // Bước B: Cập nhật lại 2 liên kết cũ của `tail` và `head` để khép kín vòng mới.
-    tail->next = newNode; // Bài cuối cũ giờ trỏ `next` sang bài mới.
-    head->prev = newNode; // Bài đầu giờ trỏ `prev` ngược về bài cuối mới (`newNode`).
+    newNode->next = head;
+    newNode->prev = tail;
+    tail->next = newNode;
+    head->prev = newNode;
 
     size++;
+    // Khi đang bật ngẫu nhiên và đã chốt sẵn upcoming hợp lệ thì giữ nguyên để không làm nhảy bài kế tiếp đang hiển thị
     if (!isShuffle || upcoming == nullptr || upcoming == current) {
         refreshUpcoming();
     }
     return newNode;
 }
 
-// ============================================================================
-// CHỨC NĂNG 2: XÓA MỘT BÀI HÁT (`deleteSong`)
-// Độ phức tạp thời gian: O(n) do kiểm tra `contains(target)` để đảm bảo an toàn,
-// riêng thao tác tháo nối con trỏ chỉ tốn O(1).
-// ============================================================================
+// Xóa một node bất kỳ khỏi danh sách vòng mà vẫn giữ liên kết khép kín và con trỏ current/head hợp lệ
 bool Playlist::deleteSong(SongNode* target) {
-    // TRƯỜNG HỢP BIÊN 1: Danh sách rỗng, con trỏ truyền vào bị rỗng (`nullptr`),
-    // hoặc `target` không thuộc danh sách này -> không làm gì, tránh crash.
     if (isEmpty() || target == nullptr || !contains(target)) {
         return false;
     }
 
-    // TRƯỜNG HỢP QUAN TRỌNG NHẤT: Bài sắp bị xóa chính là bài ĐANG PHÁT (`current`)!
-    // Phải báo cho bộ phát nhạc dừng và giải phóng `Music` stream TRƯỚC khi
-    // chúng ta thay đổi con trỏ và gọi `delete target` (nếu không âm thanh sẽ lỗi
-    // hoặc truy cập vào vùng nhớ đã bị giải phóng).
+    // Nếu xóa đúng bài đang phát thì gọi callback trước để lớp audio kịp dừng và giải phóng stream
     if (target == current && onBeforeDeleteCurrent) {
         onBeforeDeleteCurrent(target);
     }
 
-    // TRƯỜNG HỢP BIÊN 2: Danh sách chỉ có ĐÚNG 1 BÀI HÁT (`size == 1`)
-    // Dấu hiệu nhận biết tương đương: `target->next == target` (tự trỏ chính mình).
+    // Nếu danh sách chỉ còn 1 node thì xóa xong sẽ thành rỗng hoàn toàn
     if (size == 1) {
-        // Đưa các con trỏ quản lý về `nullptr` trước khi giải phóng bộ nhớ.
         head = nullptr;
         current = nullptr;
         upcoming = nullptr;
-
-        // Giải phóng vùng nhớ của node duy nhất này về cho hệ điều hành.
         delete target;
         size = 0;
         return true;
     }
 
-    // TRƯỜNG HỢP 3: Danh sách có từ 2 bài hát trở lên (`size > 1`)
-    // Lưu lại địa chỉ 2 hàng xóm bên trái (`prevNode`) và bên phải (`nextNode`)
-    // của node sắp bị xóa. Phải lưu trước vì sau khi `delete target`, ta không được
-    // phép đọc `target->prev` hay `target->next` nữa!
+    // Cần tính lại bài kế tiếp nếu xóa mất bài hiện tại, bài sắp phát, hoặc đang ở chế độ tuần tự
     const bool needRefresh = (target == current || target == upcoming || !isShuffle);
+
+    // Tách target ra khỏi vòng bằng cách nối thẳng hai node liền kề với nhau
     SongNode* prevNode = target->prev;
     SongNode* nextNode = target->next;
-
-    // Nối thẳng 2 hàng xóm lại với nhau để bắc cầu bỏ qua `target`:
     prevNode->next = nextNode;
     nextNode->prev = prevNode;
 
-    // TRƯỜNG HỢP BIÊN 3a: Nếu bài bị xóa chính là bài ĐẦU TIÊN (`head`)
-    // -> Phải dời `head` sang bài kế tiếp (`nextNode`).
-    // Vì `prevNode` (là `tail`) đã nối `next` tới `nextNode` và `nextNode->prev`
-    // đã nối về `prevNode` ở 2 dòng trên, vòng tròn vẫn khép kín hoàn hảo!
+    // Dời các con trỏ theo dõi sang node kế tiếp trước khi giải phóng bộ nhớ của target
     if (target == head) {
         head = nextNode;
     }
-
-    // TRƯỜNG HỢP BIÊN 3b: Nếu bài bị xóa chính là bài ĐANG PHÁT (`current`)
-    // -> Phải chuyển `current` sang bài kế tiếp (`nextNode`) TRƯỚC khi `delete target`,
-    // tuyệt đối không để `current` biến thành "con trỏ treo" (dangling pointer).
     if (target == current) {
         current = nextNode;
     }
-
-    // Không giữ con trỏ `upcoming` trỏ tới node sắp bị giải phóng.
     if (target == upcoming) {
         upcoming = nullptr;
     }
 
-    // Cuối cùng, khi mọi liên kết đã an toàn, mới thu hồi bộ nhớ của `target`.
     delete target;
     size--;
     if (needRefresh || size == 1) {
@@ -166,6 +101,7 @@ bool Playlist::deleteSong(SongNode* target) {
     return true;
 }
 
+// Tìm node tại vị trí index rồi ủy quyền cho deleteSong xử lý cập nhật vòng
 bool Playlist::deleteSongAt(int index) {
     SongNode* target = getNodeAt(index);
     if (target == nullptr) {
@@ -174,28 +110,23 @@ bool Playlist::deleteSongAt(int index) {
     return deleteSong(target);
 }
 
+// Xóa bài hát đang được chọn/phát hiện tại
 bool Playlist::deleteCurrentSong() {
-    // Gọi lại `deleteSong(current)` để dùng chung toàn bộ logic xử lý biên.
     return deleteSong(current);
 }
 
-// ============================================================================
-// CHỨC NĂNG 3: CHUYỂN BÀI TIẾP THEO (`nextSong`) & BÀI TRƯỚC ĐÓ (`prevSong`)
-// Độ phức tạp thời gian: O(1)
-// ============================================================================
+// Chuyển sang bài kế tiếp dựa theo chế độ phát ngẫu nhiên hoặc tuần tự + lặp vòng
 MoveResult Playlist::nextSong() {
     if (isEmpty() || current == nullptr) {
         return MoveResult::Empty;
     }
 
-    // Nếu đang BẬT chế độ phát ngẫu nhiên (`isShuffle == true`):
-    // - Danh sách chỉ có 1 bài: lặp lại nếu `isRepeatAll == true`, ngược lại dừng ở cuối.
-    // - Danh sách có >= 2 bài: chuyển thẳng sang bài `upcoming` đã chuẩn bị trước,
-    //   sau đó tính ngẫu nhiên bài tiếp theo mới theo chiều ngắn nhất.
     if (isShuffle) {
+        // Chỉ có 1 bài thì tùy trạng thái lặp vòng mà phát lại chính nó hoặc báo hết danh sách
         if (size == 1) {
             return isRepeatAll ? MoveResult::Moved : MoveResult::ReachedEnd;
         }
+        // Nhảy sang bài upcoming đã chốt sẵn (bốc lại nếu chưa có), rồi chuẩn bị luôn upcoming cho lượt sau
         if (upcoming == nullptr || upcoming == current || !contains(upcoming)) {
             refreshUpcoming();
         }
@@ -204,65 +135,50 @@ MoveResult Playlist::nextSong() {
         return MoveResult::Moved;
     }
 
-    // Chế độ tuần tự bình thường:
-    // Kiểm tra xem `current` có đang đứng ở bài CUỐI CÙNG hay không.
-    // Trong danh sách vòng, bài cuối cùng là bài mà `current->next` trỏ về `head`.
+    // Chế độ tuần tự: chạm bài cuối mà tắt lặp vòng thì đứng yên và xóa gợi ý bài tiếp theo
     if (current->next == head && !isRepeatAll) {
-        // Nếu người dùng TẮT chế độ lặp tất cả (`isRepeatAll == false`),
-        // ta không nhảy vòng lại `head` mà giữ nguyên vị trí và báo đã hết danh sách.
         upcoming = nullptr;
         return MoveResult::ReachedEnd;
     }
 
-    // Ngược lại (chưa ở cuối, hoặc đang BẬT lặp tất cả):
-    // Dịch chuyển con trỏ `current` tiến lên 1 bước theo liên kết `next`.
     current = current->next;
     refreshUpcoming();
     return MoveResult::Moved;
 }
 
+// Lùi về bài liền trước; nếu đang ở đầu danh sách mà tắt lặp vòng thì đứng yên
 MoveResult Playlist::prevSong() {
     if (isEmpty() || current == nullptr) {
         return MoveResult::Empty;
     }
 
-    // Kiểm tra xem `current` có đang đứng ở bài ĐẦU TIÊN (`head`) hay không.
     if (current == head && !isRepeatAll) {
-        // Nếu TẮT lặp tất cả, đang ở bài đầu thì không lùi vòng về cuối được.
         return MoveResult::ReachedStart;
     }
 
-    // Dịch chuyển con trỏ `current` lùi lại 1 bước theo liên kết `prev`.
-    // Nếu đang ở `head` và `isRepeatAll == true`, `head->prev` sẽ tự động đưa về `tail`!
     current = current->prev;
     refreshUpcoming();
     return MoveResult::Moved;
 }
 
-// ============================================================================
-// CHỨC NĂNG 4: PHÁT NGẪU NHIÊN (`playRandom`) & ĐỊNH TRƯỚC BÀI TIẾP THEO
-// Thuật toán: Chọn ngẫu nhiên khoảng cách `steps` từ `minSteps` đến `size - 1`
-//             để ĐẢM BẢO luôn chọn bài KHÁC `current`. Sau đó so sánh để đi
-//             theo chiều ngắn hơn (`next` nếu `steps <= size/2`, ngược lại `prev`).
-// Độ phức tạp thời gian: O(n) (tối đa chỉ đi qua n/2 bước nhờ liên kết đôi!).
-// ============================================================================
+// Chọn ngẫu nhiên một node khác current; nếu >= 3 bài có thể né thêm node avoidExtra (thường là current->next)
 SongNode* Playlist::pickRandomOther(const SongNode* avoidExtra) {
     if (isEmpty() || current == nullptr || size <= 1) {
         return current;
     }
 
+    // Khi vừa bật shuffle từ chế độ tuần tự, bước tối thiểu là 2 để tránh chọn trúng ngay bài kế bên
     const int minSteps = (avoidExtra != nullptr && avoidExtra == current->next && size >= 3) ? 2 : 1;
     std::uniform_int_distribution<int> dist(minSteps, size - 1);
     const int steps = dist(rng);
 
+    // Chọn hướng duyệt ngắn hơn (xuôi next hoặc ngược prev) để số bước đi không vượt quá size / 2
     SongNode* target = current;
     if (steps <= size / 2) {
-        // Nửa vòng đầu: đi xuôi theo chiều `next` sẽ nhanh hơn.
         for (int i = 0; i < steps; ++i) {
             target = target->next;
         }
     } else {
-        // Nửa vòng sau: đi ngược theo chiều `prev` chỉ mất `size - steps` bước!
         const int backwardSteps = size - steps;
         for (int i = 0; i < backwardSteps; ++i) {
             target = target->prev;
@@ -271,6 +187,7 @@ SongNode* Playlist::pickRandomOther(const SongNode* avoidExtra) {
     return target;
 }
 
+// Tính lại bài kế tiếp (upcoming) mỗi khi danh sách, bài hiện tại hoặc chế độ phát thay đổi
 void Playlist::refreshUpcoming(bool avoidSequential) {
     if (isEmpty() || current == nullptr) {
         upcoming = nullptr;
@@ -284,15 +201,15 @@ void Playlist::refreshUpcoming(bool avoidSequential) {
         upcoming = pickRandomOther(avoidSequential ? current->next : nullptr);
         return;
     }
+    // Ở chế độ tuần tự, bài cuối chỉ có bài kế tiếp nếu đang bật lặp vòng
     upcoming = (current->next == head && !isRepeatAll) ? nullptr : current->next;
 }
 
+// Chuyển ngay sang một bài ngẫu nhiên khác bài hiện tại và tính sẵn bài kế tiếp mới
 bool Playlist::playRandom() {
     if (isEmpty() || current == nullptr) {
         return false;
     }
-
-    // Nếu danh sách chỉ có 1 bài duy nhất thì không có bài nào khác để chuyển.
     if (size == 1) {
         return true;
     }
@@ -302,6 +219,7 @@ bool Playlist::playRandom() {
     return true;
 }
 
+// Chọn phát trực tiếp một node bất kỳ sau khi xác nhận node đó còn nằm trong vòng
 bool Playlist::setCurrent(SongNode* target) {
     if (target == nullptr || !contains(target)) {
         return false;
@@ -311,19 +229,13 @@ bool Playlist::setCurrent(SongNode* target) {
     return true;
 }
 
-// ============================================================================
-// CHỨC NĂNG 5: GIẢI PHÓNG TOÀN BỘ BỘ NHỚ (`clear`, được gọi bởi `~Playlist`)
-// Độ phức tạp thời gian: O(n)
-// ============================================================================
+// Giải phóng toàn bộ các node và đưa danh sách về trạng thái rỗng ban đầu
 void Playlist::clear() {
     if (head == nullptr) {
         return;
     }
 
-    // Mẹo quan trọng với Danh sách vòng:
-    // Trước khi duyệt để `delete`, ta CẮT ĐỨT liên kết vòng ở node cuối cùng
-    // (`tail->next = nullptr`) để biến nó thành danh sách thẳng bình thường,
-    // giúp vòng lặp `while (iter != nullptr)` dừng chính xác mà không bao giờ lặp vô tận.
+    // Ngắt liên kết khép vòng ở tail để biến danh sách thành đoạn thẳng trước khi duyệt delete
     SongNode* tail = head->prev;
     if (tail != nullptr) {
         tail->next = nullptr;
@@ -331,22 +243,17 @@ void Playlist::clear() {
 
     SongNode* iter = head;
     while (iter != nullptr) {
-        // Phải lưu lại địa chỉ node kế tiếp TRƯỚC khi xóa `iter`!
         SongNode* nextNode = iter->next;
         delete iter;
         iter = nextNode;
     }
 
-    // Đặt toàn bộ trạng thái về rỗng ban đầu.
     head = nullptr;
     current = nullptr;
     upcoming = nullptr;
     size = 0;
 }
 
-// ============================================================================
-// CÁC HÀM TRUY VẤN & TIỆN ÍCH (GETTERS / HELPERS)
-// ============================================================================
 SongNode* Playlist::getHead() const {
     return head;
 }
@@ -373,6 +280,7 @@ bool Playlist::getRepeatAll() const {
 
 void Playlist::setRepeatAll(bool repeat) {
     isRepeatAll = repeat;
+    // Cập nhật ngay upcoming vì ở cuối/đầu danh sách trạng thái bài tiếp theo phụ thuộc cờ lặp vòng
     refreshUpcoming();
 }
 
@@ -390,6 +298,7 @@ void Playlist::setShuffle(bool shuffle) {
         return;
     }
     isShuffle = shuffle;
+    // Khi vừa bật shuffle, tránh chọn lại bài tuần tự ngay sau để người dùng thấy thứ tự đổi rõ rệt
     refreshUpcoming(isShuffle);
 }
 
@@ -397,6 +306,7 @@ void Playlist::toggleShuffle() {
     setShuffle(!isShuffle);
 }
 
+// Duyệt vòng từ head để lấy chỉ số (0-based) của bài đang chọn
 int Playlist::getCurrentIndex() const {
     if (isEmpty() || current == nullptr) {
         return -1;
@@ -415,13 +325,13 @@ int Playlist::getCurrentIndex() const {
     return -1;
 }
 
+// Lấy node tại vị trí index; chọn đi xuôi từ head hoặc đi ngược qua prev tùy nửa gần hơn
 SongNode* Playlist::getNodeAt(int index) const {
     if (isEmpty() || index < 0 || index >= size) {
         return nullptr;
     }
 
     SongNode* iter = head;
-    // Có thể tối ưu bằng cách đi ngược nếu `index > size / 2`
     if (index <= size / 2) {
         for (int i = 0; i < index; ++i) {
             iter = iter->next;
@@ -435,12 +345,12 @@ SongNode* Playlist::getNodeAt(int index) const {
     return iter;
 }
 
+// Duyệt tối đa 1 vòng để kiểm tra con trỏ target có thực sự thuộc danh sách này hay không
 bool Playlist::contains(const SongNode* target) const {
     if (isEmpty() || target == nullptr) {
         return false;
     }
 
-    // Duyệt 1 vòng từ `head` cho tới khi quay lại đúng `head`.
     const SongNode* iter = head;
     do {
         if (iter == target) {

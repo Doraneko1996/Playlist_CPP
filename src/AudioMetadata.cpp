@@ -1,9 +1,4 @@
-// ============================================================================
-// FILE: AudioMetadata.cpp
-// MỤC ĐÍCH: Triển khai bộ đọc Metadata & trích xuất ảnh bìa nhúng (MP3 / WAV)
-//           bằng C++17 thuần, dùng con trỏ thông minh `std::unique_ptr<unsigned char[]>`
-//           và `std::string`, tuyệt đối KHÔNG dùng `std::vector` hay `std::list`.
-// ============================================================================
+// Bộ phân tích metadata MP3 (ID3v1/v2, audio frame header) và WAV (RIFF fmt/LIST-INFO)
 
 #include "AudioMetadata.h"
 
@@ -19,8 +14,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr int kMaxCoverBytes = 4 * 1024 * 1024; // Giới hạn 4 MB cho ảnh bìa nhúng
+constexpr int kMaxCoverBytes = 4 * 1024 * 1024; // Giới hạn 4 MB cho ảnh bìa nhúng phòng file hỏng cấp phát quá lớn
 
+// Chuyển đường dẫn UTF-8 sang fs::path, tương thích cả C++17 và C++20 (char8_t)
 fs::path utf8ToPathMeta(const std::string& utf8) {
 #if defined(__cpp_char8_t)
     const std::u8string u8(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size());
@@ -44,6 +40,7 @@ std::string toUpperAsciiMeta(std::string s) {
     return s;
 }
 
+// Loại bỏ ký tự null và khoảng trắng padding ở hai đầu chuỗi đọc từ tag
 std::string trimNullAndSpace(std::string s) {
     while (!s.empty() && (s.front() == '\0' || s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
         s.erase(s.begin());
@@ -54,6 +51,7 @@ std::string trimNullAndSpace(std::string s) {
     return s;
 }
 
+// Mã hóa một codepoint Unicode sang chuỗi byte UTF-8
 void appendUtf8Codepoint(std::string& out, uint32_t cp) {
     if (cp == 0) {
         return;
@@ -88,6 +86,7 @@ std::string decodeLatin1ToUtf8(const unsigned char* data, size_t len) {
     return trimNullAndSpace(out);
 }
 
+// Giải mã chuỗi UTF-16 (tự nhận diện BOM LE/BE hoặc ép Big-Endian) và ghép cặp surrogate nếu có
 std::string decodeUtf16ToUtf8(const unsigned char* data, size_t len, bool forceBigEndian) {
     if (len < 2) {
         return "";
@@ -119,6 +118,7 @@ std::string decodeUtf16ToUtf8(const unsigned char* data, size_t len, bool forceB
         if (w1 == 0) {
             break;
         }
+        // Xử lý cặp surrogate UTF-16 để không làm hỏng ký tự ngoài BMP
         if (w1 >= 0xD800u && w1 <= 0xDBFFu && i + 3 < len) {
             const uint16_t w2 = readUnit(i + 2);
             if (w2 >= 0xDC00u && w2 <= 0xDFFFu) {
@@ -134,6 +134,7 @@ std::string decodeUtf16ToUtf8(const unsigned char* data, size_t len, bool forceB
     return trimNullAndSpace(out);
 }
 
+// Giải mã payload của frame text ID3v2: byte đầu tiên quy định bảng mã của phần chuỗi phía sau
 std::string decodeId3TextPayload(const unsigned char* payload, size_t len) {
     if (payload == nullptr || len == 0) {
         return "";
@@ -164,6 +165,7 @@ std::string decodeId3TextPayload(const unsigned char* payload, size_t len) {
     }
 }
 
+// Đọc số nguyên synchsafe 28-bit của ID3v2 (bỏ bit MSB của mỗi byte để tránh nhầm với sync audio 0xFF)
 uint32_t readSynchsafe32(const unsigned char* b) {
     return (static_cast<uint32_t>(b[0] & 0x7Fu) << 21) |
            (static_cast<uint32_t>(b[1] & 0x7Fu) << 14) |
@@ -225,6 +227,7 @@ const char* lookupId3v1Genre(int idx) {
     return "";
 }
 
+// Chuẩn hóa tên thể loại từ dạng mã số ID3v1/v2 như "(13)", "(13)Pop" hoặc "13"
 std::string normalizeGenre(std::string raw) {
     raw = trimNullAndSpace(raw);
     if (raw.empty()) {
@@ -275,6 +278,7 @@ std::string normalizeGenre(std::string raw) {
     return raw;
 }
 
+// Lọc 4 chữ số năm đầu tiên từ các chuỗi ngày tháng dạng "2001-05-12" hoặc "2001"
 std::string extractYear4(const std::string& raw) {
     if (raw.size() < 4) {
         return "";
@@ -290,6 +294,8 @@ std::string extractYear4(const std::string& raw) {
     return "";
 }
 
+// Tìm vị trí bắt đầu dữ liệu ảnh nhúng trong frame PIC (v2.2) hoặc APIC (v2.3/v2.4)
+// Cấu trúc frame ảnh: [encoding] -> [format 3B hoặc MIME\0] -> [picture type 1B] -> [description\0] -> [bytes ảnh]
 bool locateCoverImageSlice(const unsigned char* payload,
                            size_t len,
                            bool isV22Pic,
@@ -322,11 +328,11 @@ bool locateCoverImageSlice(const unsigned char* payload,
         pos = mimeEnd + 1;
     }
 
-    // Bỏ qua byte Picture Type (ví dụ: 0x03 = Front Cover)
+    // Bỏ qua 1 byte loại ảnh (ví dụ 0x03 = Front Cover)
     if (pos >= len) return false;
     pos += 1;
 
-    // Bỏ qua chuỗi mô tả theo đúng encoding (1 byte \0 cho enc 0/3; 2 byte \0\0 cho UTF-16 enc 1/2)
+    // Bỏ qua chuỗi mô tả kết thúc bằng null (riêng UTF-16 kết thúc bằng 2 byte 0x00)
     if (enc == 1 || enc == 2) {
         while (pos + 1 < len) {
             if (payload[pos] == 0x00 && payload[pos + 1] == 0x00) {
@@ -342,7 +348,7 @@ bool locateCoverImageSlice(const unsigned char* payload,
         if (pos < len) pos++;
     }
 
-    // Một số phần mềm gắn thêm byte/BOM ở mô tả APIC -> dò chính xác magic byte ảnh JPEG/PNG
+    // Dò thêm magic byte JPEG/PNG quanh offset tính được để phòng tool ghi thiếu/thừa BOM trong description
     const size_t scanStart = (pos > 8) ? (pos - 2) : 1;
     const size_t scanLimit = std::min(len, pos + 256);
 
@@ -367,6 +373,8 @@ bool locateCoverImageSlice(const unsigned char* payload,
     return false;
 }
 
+// Chuẩn ID3v2.4 dùng synchsafe cho frame size nhưng nhiều phần mềm cũ lại ghi big-endian thường;
+// thử kiểm tra cả hai cách xem cách nào hạ cánh đúng vào frame ID hợp lệ tiếp theo hoặc vùng padding
 uint32_t chooseV24FrameSize(const unsigned char* tagBuf, size_t tagLen, size_t framePos) {
     const uint32_t syncSize = readSynchsafe32(tagBuf + framePos + 4);
     const uint32_t rawSize  = readBigEndian32(tagBuf + framePos + 4);
@@ -391,6 +399,7 @@ uint32_t chooseV24FrameSize(const unsigned char* tagBuf, size_t tagLen, size_t f
     return syncSize;
 }
 
+// Quét tối đa 16 KB sau phần tag để tìm frame header MPEG đầu tiên (sync 11 bit = 1) lấy bitrate, sample rate, kênh
 void parseMp3AudioHeader(std::ifstream& in, uint64_t audioStartOffset, uint64_t fileSize, AudioMetadata& meta) {
     if (audioStartOffset >= fileSize) {
         return;
@@ -462,6 +471,7 @@ void parseMp3AudioHeader(std::ifstream& in, uint64_t audioStartOffset, uint64_t 
     }
 }
 
+// Đọc cấu trúc RIFF/WAVE: chunk "fmt " chứa thông số âm thanh, còn "LIST"/"INFO" chứa metadata văn bản
 void parseWavMetadata(std::ifstream& in, uint64_t fileSize, AudioMetadata& meta) {
     meta.format = "WAV";
     if (fileSize < 12) {
@@ -519,6 +529,7 @@ void parseWavMetadata(std::ifstream& in, uint64_t fileSize, AudioMetadata& meta)
                         else if (std::memcmp(listBuf.get() + p, "IGNR", 4) == 0 && meta.genre.empty()) meta.genre = val;
                         else if (std::memcmp(listBuf.get() + p, "ICRD", 4) == 0 && meta.year.empty()) meta.year = extractYear4(val);
                     }
+                    // RIFF quy định mọi subchunk có kích thước lẻ phải đệm thêm 1 byte cho chẵn 2 byte
                     p += 8 + subSize + (subSize & 1u);
                 }
             }
@@ -528,6 +539,7 @@ void parseWavMetadata(std::ifstream& in, uint64_t fileSize, AudioMetadata& meta)
     }
 }
 
+// Đọc gộp metadata MP3 và ảnh bìa trong 1 lượt: ID3v2 ở đầu file -> fallback ID3v1 128B cuối -> MP3 audio header
 bool parseMp3All(std::ifstream& in,
                  uint64_t fileSize,
                  AudioMetadata* outMeta,
@@ -560,7 +572,7 @@ bool parseMp3All(std::ifstream& in,
         const uint64_t cappedTagBytes = std::min<uint64_t>(tagSize, fileSize > 10 ? (fileSize - 10) : 0);
         audioStartOffset = 10 + cappedTagBytes;
 
-        // Chỉ đọc phần tag vào bộ nhớ Heap tối đa 8 MB để tránh file lỗi làm đầy RAM
+        // Giới hạn buffer tối đa 8 MB tag phòng trường hợp file hỏng khai báo kích thước khổng lồ
         const size_t bufLen = static_cast<size_t>(std::min<uint64_t>(cappedTagBytes, 8u * 1024u * 1024u));
         if (bufLen > 10) {
             std::unique_ptr<unsigned char[]> tagBuf(new unsigned char[bufLen]);
@@ -685,11 +697,12 @@ bool parseMp3All(std::ifstream& in,
     }
 
     if (outMeta != nullptr) {
+        // Nếu thiếu TPE1/TP1 (ca sĩ chính) thì dùng tạm TPE2/TP2 (album artist / band)
         if (outMeta->artist.empty() && !fallbackBand.empty()) {
             outMeta->artist = fallbackBand;
         }
 
-        // Dự phòng ID3v1 ở 128 byte cuối file nếu các trường còn thiếu
+        // Nếu ID3v2 chưa có hoặc thiếu trường nào thì đọc bổ sung từ khối ID3v1 ở 128 byte cuối file
         if (fileSize >= 128) {
             unsigned char tail[128]{};
             in.clear();
@@ -715,6 +728,7 @@ bool parseMp3All(std::ifstream& in,
 
 } // namespace
 
+// Điểm vào đọc metadata văn bản và thông số audio dựa theo phần mở rộng .wav / .mp3
 AudioMetadata readAudioMetadata(const std::string& utf8FilePath) {
     AudioMetadata meta;
     if (utf8FilePath.empty()) {
@@ -746,6 +760,7 @@ AudioMetadata readAudioMetadata(const std::string& utf8FilePath) {
     return meta;
 }
 
+// Điểm vào tách riêng dữ liệu ảnh bìa nhúng cho UI (hiện chỉ hỗ trợ tag ID3 của file .mp3)
 bool extractCoverArt(const std::string& utf8FilePath,
                      std::unique_ptr<unsigned char[]>& outData,
                      int& outSize,

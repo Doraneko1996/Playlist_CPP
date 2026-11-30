@@ -1,5 +1,6 @@
 # Build outputs
 build/
+build-ninja/
 out/
 cmake-build-*/
 
@@ -19,7 +20,9 @@ cmake-build-*/
 
 # Machine-specific IDE / language server configs
 .vs/
-.vscode/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
 .cache/
 .clangd
 compile_commands.json

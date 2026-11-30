@@ -1,19 +1,12 @@
 #pragma once
-// ============================================================================
-// FILE: FileDialog.h
-// MỤC ĐÍCH: Tách riêng các hộp thoại chọn file / thư mục của Windows
-//           (`GetOpenFileNameW` và `IFileOpenDialog`) ra một module độc lập,
-//           KHÔNG `#include <windows.h>` chung với `raylib.h` để tránh xung đột
-//           tên hàm/struct (`Rectangle`, `CloseWindow`, `DrawText`...).
-// ============================================================================
+// Tách riêng hộp thoại chọn file/thư mục của Windows ra module độc lập để tránh windows.h
+// đụng độ tên hàm toàn cục với raylib.h (CloseWindow, ShowCursor, DrawText, ...)
 
 #include <functional>
 #include <string>
 
-// 1. Mở hộp thoại chuẩn Windows cho phép chọn 1 HOẶC NHIỀU bài hát (.mp3 / .wav).
-//    Gọi callback `onFileSelected(utf8Path)` cho từng bài được chọn.
+// Mở hộp thoại cho phép chọn một hoặc nhiều file .mp3 / .wav; gọi callback với đường dẫn UTF-8 của từng file
 bool openAudioFilesDialog(const std::function<void(const std::string& utf8Path)>& onFileSelected);
 
-// 2. Mở hộp thoại chọn THƯ MỤC hiện đại của Windows (`IFileOpenDialog`).
-//    Ghi đường dẫn thư mục UTF-8 vào `outFolderUtf8Path`.
+// Mở hộp thoại chọn thư mục (COM IFileOpenDialog) và trả đường dẫn UTF-8 vào outFolderUtf8Path
 bool openAudioFolderDialog(std::string& outFolderUtf8Path);

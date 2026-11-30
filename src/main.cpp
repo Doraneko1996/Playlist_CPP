@@ -1,15 +1,5 @@
-// ============================================================================
-// FILE: main.cpp
-// MỤC ĐÍCH: Giao diện đồ họa Raylib theo ngôn ngữ thiết kế Material Design 3
-//           (Material You): phân tầng bề mặt theo sắc độ (Tonal Elevation),
-//           chuyển đổi mượt Dark/Light Theme, State Layers (hover 8% / press 12%),
-//           nút Play/Pause FAB biến hình, thanh trượt M3 có bóng giá trị nổi,
-//           Filter Chips tương tác, Snackbar M3 và phát nhạc thật (.mp3 / .wav).
-//
-// GHI CHÚ DÀNH CHO NGƯỜI MỚI HỌC C++:
-// - Toàn bộ dữ liệu bài hát trong chương trình ĐỀU đi qua lớp `Playlist`
-//   (sử dụng con trỏ thuần `SongNode*`), KHÔNG dùng `std::vector` hay `std::list`.
-// ============================================================================
+// Giao diện Playlist Studio (Raylib + Material Design 3).
+// Toàn bộ danh sách bài hát được quản lý tập trung qua lớp Playlist (danh sách liên kết đôi vòng dùng con trỏ SongNode*).
 
 #include "AudioMetadata.h"
 #include "FileDialog.h"
@@ -35,9 +25,7 @@ namespace {
 constexpr int kInitWinWidth  = 1180;
 constexpr int kInitWinHeight = 720;
 
-// ============================================================================
-// HỆ THỐNG MÀU CHUẨN MATERIAL DESIGN 3 (HCT-DERIVED SAGE/TEAL DARK & LIGHT)
-// ============================================================================
+// --- Bảng màu M3 (Dark & Light) ---
 struct M3Theme {
     Color surface;
     Color surfaceLow;
@@ -139,15 +127,16 @@ Color colorWithAlpha(Color c, unsigned char alpha) {
     return c;
 }
 
+// Quy đổi bán kính bo góc theo pixel sang tỷ lệ roundness (0..1) của Raylib dựa trên cạnh ngắn hơn
 float cornerRoundness(Rectangle r, float radiusPx) {
     const float minSide = std::max(1.0f, std::min(r.width, r.height));
     return std::min(1.0f, (2.0f * radiusPx) / minSide);
 }
 
-// Vẽ lớp trạng thái chuẩn Material Design 3 (8% hover / 12% pressed)
+// Lớp phủ trạng thái theo chuẩn M3: hover 8% alpha (20), nhấn giữ 12% alpha (31)
 void drawM3StateLayer(Rectangle r, float radiusPx, Color ink, bool hovered, bool pressed) {
     if (!hovered && !pressed) return;
-    const unsigned char alpha = pressed ? 31 : 20; // 12% vs 8%
+    const unsigned char alpha = pressed ? 31 : 20;
     DrawRectangleRounded(r, cornerRoundness(r, radiusPx), 12, colorWithAlpha(ink, alpha));
 }
 
@@ -157,9 +146,7 @@ void drawM3CircleStateLayer(Vector2 center, float radius, Color ink, bool hovere
     DrawCircleV(center, radius, colorWithAlpha(ink, alpha));
 }
 
-// ============================================================================
-// PHẦN 1: TẠO ÂM THANH .WAV MẪU BẰNG CODE C++ (KHÔNG CẦN TẢI NHẠC NGOÀI)
-// ============================================================================
+// --- Tạo file WAV mẫu ---
 struct NoteEvent {
     double freqHz;
     double durationS;
@@ -183,6 +170,7 @@ void writeLe16(std::ofstream& out, uint16_t value) {
     out.write(reinterpret_cast<const char*>(bytes), 2);
 }
 
+// Tạo file WAV chuẩn PCM 16-bit mono 44.1 kHz từ chuỗi nốt nhạc (gồm header RIFF/fmt/data và sóng sin + hòa âm)
 bool generateWavMelody(const fs::path& outputPath, const NoteEvent* notes, int noteCount) {
     if (notes == nullptr || noteCount <= 0) {
         return false;
@@ -228,6 +216,7 @@ bool generateWavMelody(const fs::path& outputPath, const NoteEvent* notes, int n
 
         for (uint32_t s = 0; s < noteSamples; ++s) {
             double sampleVal = 0.0;
+            // Tạo phong bì attack nhanh (25ms) rồi ngân giảm dần theo hàm mũ để không bị tiếng tách khi chuyển nốt
             if (freq > 0.0) {
                 const double t = static_cast<double>(s) / static_cast<double>(kSampleRate);
                 const double progress = static_cast<double>(s) / static_cast<double>(noteSamples);
@@ -257,6 +246,7 @@ bool generateWavMelody(const fs::path& outputPath, const NoteEvent* notes, int n
 
 bool isSupportedAudioFile(const fs::path& p);
 
+// Chỉ tự sinh 3 bài WAV mẫu khi thư mục assets/music chưa có sẵn file nhạc nào
 void ensureSampleMusicFiles(const fs::path& musicDir) {
     std::error_code ec;
     fs::create_directories(musicDir, ec);
@@ -264,7 +254,7 @@ void ensureSampleMusicFiles(const fs::path& musicDir) {
     for (fs::directory_iterator it(musicDir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code fileEc;
         if (it->is_regular_file(fileEc) && isSupportedAudioFile(it->path())) {
-            // Đã có sẵn ít nhất 1 file nhạc (.mp3/.wav) trong thư mục mẫu -> không tự sinh 3 file .wav cũ nữa
+            // Đã có sẵn ít nhất 1 file .mp3/.wav thì bỏ qua bước sinh file mẫu
             return;
         }
     }
@@ -308,9 +298,7 @@ void ensureSampleMusicFiles(const fs::path& musicDir) {
     }
 }
 
-// ============================================================================
-// PHẦN 2: TIỆN ÍCH CHUỖI, ĐƯỜNG DẪN UTF-8 & HỆ THỐNG FONT SẮC NÉT 1:1 HiDPI
-// ============================================================================
+// --- Chuỗi, đường dẫn & font ---
 struct SampleMeta {
     const char* fileName;
     const char* displayTitle;
@@ -322,9 +310,9 @@ constexpr SampleMeta kSampleList[] = {
     {"03_Nhip_Dieu_Vui_Tuoi.wav",  "Nhịp Điệu Vui Tươi (Mẫu 3)"}
 };
 
-constexpr int   kFontSmPx    = 15; // trước là 13px
-constexpr int   kFontBodyPx  = 17; // trước là 15px
-constexpr int   kFontTitlePx = 27; // trước là 24px
+constexpr int   kFontSmPx    = 15;
+constexpr int   kFontBodyPx  = 17;
+constexpr int   kFontTitlePx = 27;
 constexpr float kFontSm      = static_cast<float>(kFontSmPx);
 constexpr float kFontBody    = static_cast<float>(kFontBodyPx);
 constexpr float kFontTitle   = static_cast<float>(kFontTitlePx);
@@ -335,6 +323,9 @@ struct UiFonts {
     Font bodyReg{};   // 17px Roboto Regular
     Font bodyBold{};  // 17px Roboto Medium
     Font titleBold{}; // 27px Roboto Bold
+    Font heroReg{};   // 24px Roboto Regular (cho cửa sổ phóng to)
+    Font heroMed{};   // 24px Roboto Medium  (cho cửa sổ phóng to)
+    Font heroBold{};  // 42px Roboto Bold    (cho cửa sổ phóng to)
 };
 
 std::string toLowerAscii(std::string s) {
@@ -404,6 +395,7 @@ std::string extractDisplayTitle(const fs::path& filePath) {
     return stem.empty() ? pathToUtf8(filePath.filename()) : stem;
 }
 
+// Tìm thư mục assets theo thứ tự ưu tiên: thư mục làm việc hiện tại trước, rồi đến cạnh file thực thi
 fs::path resolveAssetsDir() {
     std::error_code ec;
     const fs::path cwdAssets = fs::current_path(ec) / "assets";
@@ -418,10 +410,12 @@ fs::path resolveAssetsDir() {
     return nearExe;
 }
 
+// Nạp font tiếng Việt theo đúng kích thước điểm ảnh thực (nhân dpiScale) để chữ sắc nét trên màn hình HiDPI
 Font loadExactVietnameseFont(const fs::path& primaryPath, const fs::path& fallbackPath, int logicalPx, float dpiScale) {
     int codepoints[800];
     int count = 0;
 
+    // Nạp dải ASCII, Latin mở rộng và khối tiếng Việt dựng sẵn (0x1E00..0x1EFF)
     for (int cp = 0x0020; cp <= 0x007E && count < 800; ++cp) codepoints[count++] = cp;
     for (int cp = 0x00A0; cp <= 0x024F && count < 800; ++cp) codepoints[count++] = cp;
     for (int cp = 0x1E00; cp <= 0x1EFF && count < 800; ++cp) codepoints[count++] = cp;
@@ -461,6 +455,7 @@ float measureVN(const Font& font, const std::string& text, float fontSize) {
     return MeasureTextEx(font, text.c_str(), fontSize, 0.0f).x;
 }
 
+// Cắt gọn chuỗi UTF-8 theo chiều rộng tối đa và thêm "..." mà không làm gãy giữa ký tự nhiều byte
 std::string fitTextUTF8(const Font& font, const std::string& text, float fontSize, float maxWidth) {
     if (maxWidth <= 12.0f) return "...";
     if (measureVN(font, text, fontSize) <= maxWidth) {
@@ -470,6 +465,7 @@ std::string fitTextUTF8(const Font& font, const std::string& text, float fontSiz
     std::string trimmed = text;
     while (!trimmed.empty()) {
         trimmed.pop_back();
+        // Lùi hết các byte tiếp nối UTF-8 (10xxxxxx) để đảm bảo xóa trọn vẹn 1 ký tự
         while (!trimmed.empty() && ((static_cast<unsigned char>(trimmed.back()) & 0xC0u) == 0x80u)) {
             trimmed.pop_back();
         }
@@ -481,12 +477,13 @@ std::string fitTextUTF8(const Font& font, const std::string& text, float fontSiz
     return "...";
 }
 
+// Làm tròn tọa độ về pixel nguyên khi vẽ chữ để tránh bị nhòe do nội suy sub-pixel
 void drawTextVN(const Font& font, const std::string& text, Vector2 pos, float fontSize, Color color) {
     const Vector2 snapped = {std::floor(pos.x + 0.5f), std::floor(pos.y + 0.5f)};
     DrawTextEx(font, text.c_str(), snapped, fontSize, 0.0f, color);
 }
 
-// Tạo texture ảnh bìa vuông 320x320 bo góc mượt từ ảnh nhúng (APIC/PIC)
+// Tách ảnh bìa nhúng từ thẻ ID3, cắt vuông ở giữa rồi resize 512x512 và bo góc mượt bằng alpha mask
 Texture2D loadRoundedCoverTexture(const std::string& utf8FilePath) {
     std::unique_ptr<unsigned char[]> imgData;
     int imgSize = 0;
@@ -509,13 +506,13 @@ Texture2D loadRoundedCoverTexture(const std::string& utf8FilePath) {
         static_cast<float>(side)
     };
     ImageCrop(&img, cropRect);
-    ImageResize(&img, 320, 320);
+    ImageResize(&img, 512, 512);
     ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 
-    // Áp mặt nạ bo góc 38px có khử răng cưa mượt ở 4 góc ảnh 320x320
+    // Tính khoảng cách từ tâm bo tròn ở 4 góc ảnh 512x512 để làm mượt viền alpha trong dải 1.5px
     Color* pixels = static_cast<Color*>(img.data);
-    constexpr int kSize = 320;
-    constexpr float kRad = 38.0f;
+    constexpr int kSize = 512;
+    constexpr float kRad = 56.0f;
     for (int y = 0; y < kSize; ++y) {
         for (int x = 0; x < kSize; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -550,6 +547,7 @@ Texture2D loadRoundedCoverTexture(const std::string& utf8FilePath) {
     return tex;
 }
 
+// Tạo chuỗi phụ hiển thị dưới tên bài trong danh sách (ưu tiên Nghệ sĩ • Album, thiếu thì lấy tên file)
 std::string buildSongRowSubtitle(const SongNode* song) {
     if (song == nullptr) {
         return "";
@@ -575,9 +573,8 @@ std::string formatSampleRateKhz(int hz) {
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " kHz";
 }
 
-// ============================================================================
-// PHẦN 3: ICON VECTOR & THÀNH PHẦN MATERIAL DESIGN 3 (COMPONENTS)
-// ============================================================================
+// --- Icon vector & thành phần giao diện ---
+// Vẽ icon bằng hình học Raylib quanh tâm c với hệ số s để giữ nét rõ ở mọi kích thước mà không cần icon font ngoài
 void drawM3Card(Rectangle rect, float radiusPx, Color surfaceColor, Color shadowColor) {
     const float rnd = cornerRoundness(rect, radiusPx);
     DrawRectangleRounded({rect.x, rect.y + 3.0f, rect.width, rect.height}, rnd, 16, shadowColor);
@@ -595,63 +592,63 @@ void drawIconMusicNote(Vector2 c, float s, Color col) {
 
 void drawIconPlay(Vector2 c, float s, Color col) {
     DrawTriangle(
-        {c.x - 4.2f * s, c.y - 6.8f * s},
-        {c.x - 4.2f * s, c.y + 6.8f * s},
-        {c.x + 6.6f * s, c.y},
+        {c.x - 4.5f * s, c.y - 7.3f * s},
+        {c.x - 4.5f * s, c.y + 7.3f * s},
+        {c.x + 7.0f * s, c.y},
         col
     );
 }
 
 void drawIconPause(Vector2 c, float s, Color col) {
-    const float barW = 3.6f * s;
-    const float barH = 13.6f * s;
-    const float gap = 3.2f * s;
+    const float barW = 3.8f * s;
+    const float barH = 14.6f * s;
+    const float gap = 3.6f * s;
     const float topY = c.y - barH * 0.5f;
     DrawRectangleRounded({c.x - gap * 0.5f - barW, topY, barW, barH}, 0.4f, 4, col);
     DrawRectangleRounded({c.x + gap * 0.5f,        topY, barW, barH}, 0.4f, 4, col);
 }
 
 void drawIconSkipPrev(Vector2 c, float s, Color col) {
-    DrawRectangleRounded({c.x - 7.0f * s, c.y - 6.0f * s, 2.3f * s, 12.0f * s}, 0.4f, 4, col);
+    DrawRectangleRounded({c.x - 7.5f * s, c.y - 6.6f * s, 2.5f * s, 13.2f * s}, 0.4f, 4, col);
     DrawTriangle(
-        {c.x + 6.6f * s, c.y - 6.3f * s},
-        {c.x - 3.4f * s, c.y},
-        {c.x + 6.6f * s, c.y + 6.3f * s},
+        {c.x + 7.5f * s, c.y - 6.8f * s},
+        {c.x - 3.6f * s, c.y},
+        {c.x + 7.5f * s, c.y + 6.8f * s},
         col
     );
 }
 
 void drawIconSkipNext(Vector2 c, float s, Color col) {
-    DrawRectangleRounded({c.x + 4.7f * s, c.y - 6.0f * s, 2.3f * s, 12.0f * s}, 0.4f, 4, col);
+    DrawRectangleRounded({c.x + 5.0f * s, c.y - 6.6f * s, 2.5f * s, 13.2f * s}, 0.4f, 4, col);
     DrawTriangle(
-        {c.x - 6.6f * s, c.y - 6.3f * s},
-        {c.x - 6.6f * s, c.y + 6.3f * s},
-        {c.x + 3.4f * s, c.y},
+        {c.x - 7.5f * s, c.y - 6.8f * s},
+        {c.x - 7.5f * s, c.y + 6.8f * s},
+        {c.x + 3.6f * s, c.y},
         col
     );
 }
 
 void drawIconShuffle(Vector2 c, float s, Color col) {
-    DrawLineEx({c.x - 7.5f * s, c.y + 4.2f * s}, {c.x - 2.0f * s, c.y + 4.2f * s}, 1.8f * s, col);
-    DrawLineEx({c.x - 2.0f * s, c.y + 4.2f * s}, {c.x + 2.5f * s, c.y - 4.2f * s}, 1.8f * s, col);
-    DrawLineEx({c.x + 2.5f * s, c.y - 4.2f * s}, {c.x + 7.2f * s, c.y - 4.2f * s}, 1.8f * s, col);
+    DrawLineEx({c.x - 7.2f * s, c.y + 4.0f * s}, {c.x - 1.8f * s, c.y + 4.0f * s}, 1.8f * s, col);
+    DrawLineEx({c.x - 1.8f * s, c.y + 4.0f * s}, {c.x + 2.2f * s, c.y - 4.0f * s}, 1.8f * s, col);
+    DrawLineEx({c.x + 2.2f * s, c.y - 4.0f * s}, {c.x + 6.2f * s, c.y - 4.0f * s}, 1.8f * s, col);
 
-    DrawLineEx({c.x - 7.5f * s, c.y - 4.2f * s}, {c.x - 2.0f * s, c.y - 4.2f * s}, 1.8f * s, col);
-    DrawLineEx({c.x - 2.0f * s, c.y - 4.2f * s}, {c.x + 2.5f * s, c.y + 4.2f * s}, 1.8f * s, col);
-    DrawLineEx({c.x + 2.5f * s, c.y + 4.2f * s}, {c.x + 7.2f * s, c.y + 4.2f * s}, 1.8f * s, col);
+    DrawLineEx({c.x - 7.2f * s, c.y - 4.0f * s}, {c.x - 1.8f * s, c.y - 4.0f * s}, 1.8f * s, col);
+    DrawLineEx({c.x - 1.8f * s, c.y - 4.0f * s}, {c.x + 2.2f * s, c.y + 4.0f * s}, 1.8f * s, col);
+    DrawLineEx({c.x + 2.2f * s, c.y + 4.0f * s}, {c.x + 6.2f * s, c.y + 4.0f * s}, 1.8f * s, col);
 
-    DrawTriangle({c.x + 8.4f * s, c.y - 4.2f * s}, {c.x + 4.6f * s, c.y - 7.0f * s}, {c.x + 4.6f * s, c.y - 1.4f * s}, col);
-    DrawTriangle({c.x + 8.4f * s, c.y + 4.2f * s}, {c.x + 4.6f * s, c.y + 1.4f * s}, {c.x + 4.6f * s, c.y + 7.0f * s}, col);
+    DrawTriangle({c.x + 7.5f * s, c.y - 4.0f * s}, {c.x + 4.0f * s, c.y - 6.6f * s}, {c.x + 4.0f * s, c.y - 1.4f * s}, col);
+    DrawTriangle({c.x + 7.5f * s, c.y + 4.0f * s}, {c.x + 4.0f * s, c.y + 1.4f * s}, {c.x + 4.0f * s, c.y + 6.6f * s}, col);
 }
 
 void drawIconRepeat(Vector2 c, float s, Color col) {
-    DrawLineEx({c.x - 6.0f * s, c.y - 4.5f * s}, {c.x + 5.5f * s, c.y - 4.5f * s}, 1.8f * s, col);
-    DrawLineEx({c.x - 6.0f * s, c.y - 4.5f * s}, {c.x - 6.0f * s, c.y + 1.0f * s}, 1.8f * s, col);
-    DrawTriangle({c.x + 8.2f * s, c.y - 4.5f * s}, {c.x + 4.2f * s, c.y - 7.3f * s}, {c.x + 4.2f * s, c.y - 1.7f * s}, col);
+    DrawLineEx({c.x - 5.6f * s, c.y - 4.2f * s}, {c.x + 5.0f * s, c.y - 4.2f * s}, 1.8f * s, col);
+    DrawLineEx({c.x - 5.6f * s, c.y - 4.2f * s}, {c.x - 5.6f * s, c.y + 0.8f * s}, 1.8f * s, col);
+    DrawTriangle({c.x + 7.5f * s, c.y - 4.2f * s}, {c.x + 3.8f * s, c.y - 6.8f * s}, {c.x + 3.8f * s, c.y - 1.6f * s}, col);
 
-    DrawLineEx({c.x + 6.0f * s, c.y + 4.5f * s}, {c.x - 5.5f * s, c.y + 4.5f * s}, 1.8f * s, col);
-    DrawLineEx({c.x + 6.0f * s, c.y + 4.5f * s}, {c.x + 6.0f * s, c.y - 1.0f * s}, 1.8f * s, col);
-    DrawTriangle({c.x - 8.2f * s, c.y + 4.5f * s}, {c.x - 4.2f * s, c.y + 1.7f * s}, {c.x - 4.2f * s, c.y + 7.3f * s}, col);
+    DrawLineEx({c.x + 5.6f * s, c.y + 4.2f * s}, {c.x - 5.0f * s, c.y + 4.2f * s}, 1.8f * s, col);
+    DrawLineEx({c.x + 5.6f * s, c.y + 4.2f * s}, {c.x + 5.6f * s, c.y - 0.8f * s}, 1.8f * s, col);
+    DrawTriangle({c.x - 7.5f * s, c.y + 4.2f * s}, {c.x - 3.8f * s, c.y + 1.6f * s}, {c.x - 3.8f * s, c.y + 6.8f * s}, col);
 }
 
 void drawIconSpeaker(Vector2 c, float s, float vol, bool muted, Color col, Color errCol) {
@@ -695,28 +692,23 @@ void drawIconFolder(Vector2 c, float s, Color col) {
 }
 
 void drawIconPlus(Vector2 c, float s, Color col) {
-    DrawLineEx({c.x - 5.2f * s, c.y}, {c.x + 5.2f * s, c.y}, 1.9f * s, col);
-    DrawLineEx({c.x, c.y - 5.2f * s}, {c.x, c.y + 5.2f * s}, 1.9f * s, col);
-}
-
-void drawIconCheck(Vector2 c, float s, Color col) {
-    DrawLineEx({c.x - 5.0f * s, c.y + 0.4f * s}, {c.x - 1.4f * s, c.y + 4.0f * s}, 1.9f * s, col);
-    DrawLineEx({c.x - 1.4f * s, c.y + 4.0f * s}, {c.x + 5.4f * s, c.y - 3.6f * s}, 1.9f * s, col);
+    DrawLineEx({c.x - 6.0f * s, c.y}, {c.x + 6.0f * s, c.y}, 1.9f * s, col);
+    DrawLineEx({c.x, c.y - 6.0f * s}, {c.x, c.y + 6.0f * s}, 1.9f * s, col);
 }
 
 void drawIconSun(Vector2 c, float s, Color col) {
-    DrawCircleV(c, 3.8f * s, col);
+    DrawCircleV(c, 3.5f * s, col);
     constexpr float kDeg2Rad = 3.14159265f / 180.0f;
     for (int i = 0; i < 8; ++i) {
         const float a = static_cast<float>(i) * 45.0f * kDeg2Rad;
-        DrawLineEx({c.x + std::cos(a) * 6.0f * s, c.y + std::sin(a) * 6.0f * s},
-                   {c.x + std::cos(a) * 8.4f * s, c.y + std::sin(a) * 8.4f * s}, 1.7f * s, col);
+        DrawLineEx({c.x + std::cos(a) * 5.4f * s, c.y + std::sin(a) * 5.4f * s},
+                   {c.x + std::cos(a) * 7.8f * s, c.y + std::sin(a) * 7.8f * s}, 1.7f * s, col);
     }
 }
 
 void drawIconMoon(Vector2 c, float s, Color col, Color cutout) {
-    DrawCircleV(c, 6.8f * s, col);
-    DrawCircleV({c.x + 3.2f * s, c.y - 2.4f * s}, 5.4f * s, cutout);
+    DrawCircleV(c, 7.4f * s, col);
+    DrawCircleV({c.x + 3.4f * s, c.y - 2.4f * s}, 5.9f * s, cutout);
 }
 
 void drawIconChevron(Vector2 c, float s, bool pointUp, Color col) {
@@ -727,7 +719,7 @@ void drawIconChevron(Vector2 c, float s, bool pointUp, Color col) {
 
 enum class M3Icon { None, Plus, Folder };
 
-// Nút M3 Full-Pill (Filled hoặc Filled Tonal)
+// Vẽ nút dạng pill có icon tùy chọn, state layer hover/press và căn giữa nội dung
 bool drawM3PillButton(const Font& font,
                       Rectangle rect,
                       const std::string& label,
@@ -744,7 +736,7 @@ bool drawM3PillButton(const Font& font,
 
     if (hovered) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
 
-    const float radius = rect.height * 0.5f; // Full-pill M3
+    const float radius = rect.height * 0.5f;
     const float rnd = cornerRoundness(rect, radius);
     DrawRectangleRounded(rect, rnd, 16, containerCol);
     drawM3StateLayer(rect, radius, contentCol, hovered, pressed);
@@ -761,55 +753,14 @@ bool drawM3PillButton(const Font& font,
         if (icon == M3Icon::Folder) drawIconFolder(iconCenter, 0.88f, contentCol);
     }
 
-    // Bù trừ -0.5px cho font Roboto tiếng Việt để thân chữ ngang hàng tuyệt đối với icon
+    // bù -0.5px cho font Roboto tiếng Việt cân giữa
     drawTextVN(font, label, {startX + iconSpan, centerY - textSz.y * 0.5f - 0.5f}, fontSize, contentCol);
-    return clicked;
-}
-
-// M3 Filter Chip (cao 34px, bo 8px, có dấu tick ✓ khi được chọn)
-bool drawM3FilterChip(const Font& font,
-                      float rightEdgeX,
-                      float y,
-                      const std::string& label,
-                      bool selected,
-                      const M3Theme& th,
-                      int& desiredCursor,
-                      float& outNextRightX,
-                      bool interactive = true) {
-    const Vector2 txtSz = MeasureTextEx(font, label.c_str(), kFontSm, 0.0f);
-    const float leftPad = selected ? 30.0f : 14.0f;
-    const float rightPad = 14.0f;
-    const float w = leftPad + txtSz.x + rightPad;
-    const Rectangle r = {rightEdgeX - w, y, w, 34.0f};
-    outNextRightX = r.x - 8.0f;
-
-    const Vector2 mouse = GetMousePosition();
-    const bool hovered = interactive && CheckCollisionPointRec(mouse, r);
-    const bool pressed = hovered && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
-    const bool clicked = hovered && IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
-    if (hovered) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-
-    const float rnd = cornerRoundness(r, 8.0f);
-    const Color fg = selected ? th.onSecondaryContainer : th.onSurfaceVariant;
-    if (selected) {
-        DrawRectangleRounded(r, rnd, 10, th.secondaryContainer);
-    } else {
-        DrawRectangleRoundedLinesEx(r, rnd, 10, 1.0f, th.outlineVariant);
-    }
-    drawM3StateLayer(r, 8.0f, fg, hovered, pressed);
-
-    if (selected) {
-        drawIconCheck({r.x + 15.0f, r.y + r.height * 0.5f}, 0.85f, fg);
-    }
-    drawTextVN(font, label, {r.x + leftPad, r.y + (r.height - txtSz.y) * 0.5f}, kFontSm, fg);
     return clicked;
 }
 
 } // namespace
 
-// ============================================================================
-// HÀM MAIN — ĐIỂM KHỞI CHẠY CHƯƠNG TRÌNH
-// ============================================================================
+// --- Main ---
 int main(int argc, char* argv[]) {
     if (argc > 1 && std::strcmp(argv[1], "--generate-samples-only") == 0) {
         const fs::path musicDir = fs::current_path() / "assets" / "music";
@@ -819,6 +770,8 @@ int main(int argc, char* argv[]) {
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | FLAG_MSAA_4X_HINT);
     InitWindow(kInitWinWidth, kInitWinHeight, "Playlist Studio — Material Design 3 (C++ & Raylib 5.5)");
+    // Tắt phím Esc thoát ứng dụng mặc định để dành Esc cho việc đóng menu và dialog phím tắt
+    SetExitKey(KEY_NULL);
     const float dpiScale = std::max(1.0f, std::min(3.0f, GetWindowScaleDPI().x));
     SetWindowMinSize(static_cast<int>(980.0f * dpiScale), static_cast<int>(640.0f * dpiScale));
     SetTargetFPS(60);
@@ -839,6 +792,9 @@ int main(int argc, char* argv[]) {
     fonts.bodyReg   = loadExactVietnameseFont(fontRegPath,  "C:/Windows/Fonts/segoeui.ttf",  kFontBodyPx,  dpiScale);
     fonts.bodyBold  = loadExactVietnameseFont(fontMedPath,  "C:/Windows/Fonts/segoeuib.ttf", kFontBodyPx,  dpiScale);
     fonts.titleBold = loadExactVietnameseFont(fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf", kFontTitlePx, dpiScale);
+    fonts.heroReg   = loadExactVietnameseFont(fontRegPath,  "C:/Windows/Fonts/segoeui.ttf",  24,           dpiScale);
+    fonts.heroMed   = loadExactVietnameseFont(fontMedPath,  "C:/Windows/Fonts/segoeuib.ttf", 24,           dpiScale);
+    fonts.heroBold  = loadExactVietnameseFont(fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf", 42,           dpiScale);
 
     Playlist playlist;
 
@@ -859,14 +815,16 @@ int main(int argc, char* argv[]) {
     bool isDraggingScrollbar = false;
     float scrollbarDragOffset = 0.0f;
     float discAngle = 0.0f;
-    float fabMorph = 0.0f; // 0.0 = hình tròn (Tạm dừng), 1.0 = squircle M3 (Đang phát)
+    // Hệ số biến hình nút Play/Pause (0: tròn khi tạm dừng, 1: bo góc vuông khi đang phát)
+    float fabMorph = 0.0f;
     float spectrumHeights[36] = {};
     int activeCursor = MOUSE_CURSOR_DEFAULT;
 
-    std::string statusMessage = "Sẵn sàng! Bấm Phát, kéo thả file hoặc nhấn T để đổi giao diện Sáng/Tối.";
+    std::string statusMessage = "Sẵn sàng! Bấm Phát, kéo thả file hoặc nhấn F1 / ? để xem phím tắt.";
     bool statusIsError = false;
     float snackbarTimer = 0.0f;
 
+    // Cập nhật thông báo trạng thái và bật bộ đếm hiển thị snackbar (3.5 giây)
     auto setStatus = [&](const std::string& msg, bool isErr = false, bool showSnackbar = true) {
         statusMessage = msg;
         statusIsError = isErr;
@@ -875,6 +833,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // Dừng và giải phóng hoàn toàn stream âm thanh cùng texture ảnh bìa của bài hiện tại
     auto unloadCurrentAudio = [&]() {
         if (isMusicLoaded) {
             StopMusicStream(currentMusic);
@@ -891,11 +850,13 @@ int main(int argc, char* argv[]) {
         isPaused = false;
     };
 
+    // Đăng ký callback để Playlist tự giải phóng stream audio trước khi delete node bài đang phát
     playlist.setOnBeforeDeleteCurrent([&](const SongNode* nodeAboutToDelete) {
         (void)nodeAboutToDelete;
         unloadCurrentAudio();
     });
 
+    // Tự động điều chỉnh targetScrollY để giữ bài hát đang phát luôn nằm gọn trong khung nhìn danh sách
     auto scrollToCurrent = [&]() {
         const int idx = playlist.getCurrentIndex();
         if (idx < 0) return;
@@ -911,6 +872,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // Nạp stream nhạc và ảnh bìa cho bài hát đang trỏ bởi current; chỉ tự phát khi autoPlay = true
     auto loadAndPlayCurrent = [&](bool autoPlay) {
         unloadCurrentAudio();
 
@@ -951,6 +913,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // Chuyển đổi qua lại giữa Phát / Tạm dừng / Tiếp tục (nạp bài đầu tiên nếu chưa nạp stream)
     auto togglePlayPause = [&]() {
         if (playlist.isEmpty()) {
             setStatus("Danh sách đang rỗng, hãy thêm bài hát trước!", true);
@@ -975,6 +938,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // Đọc metadata từ file rồi tạo node mới gắn vào cuối danh sách phát
     auto addTrackWithMetadata = [&](const fs::path& p, const std::string& fallbackTitle) {
         const std::string utf8Path = pathToUtf8(p);
         const AudioMetadata meta = readAudioMetadata(utf8Path);
@@ -1028,7 +992,9 @@ int main(int argc, char* argv[]) {
 
     bool isDraggingSeek = false;
     bool addMenuOpen = false;
+    bool shortcutsDialogOpen = false;
 
+    // Kiểm tra hợp lệ, thêm một file nhạc vào playlist và nạp phát ngay nếu trước đó danh sách rỗng
     auto tryAddFromPath = [&](const std::string& rawInput, bool autoPlayIfFirst) -> bool {
         const std::string cleaned = cleanPathInput(rawInput);
         if (cleaned.empty()) {
@@ -1059,7 +1025,7 @@ int main(int argc, char* argv[]) {
         return true;
     };
 
-    // Quét và thêm tất cả file .mp3 / .wav nằm trong thư mục được chọn (không dùng std::vector)
+    // Quét trực tiếp các file .mp3 / .wav trong thư mục và thêm từng bài vào playlist (không dùng std::vector)
     auto addFolderTracks = [&](const fs::path& folderPath, bool autoPlayIfEmpty) -> int {
         std::error_code ec;
         if (!fs::exists(folderPath, ec) || !fs::is_directory(folderPath, ec)) {
@@ -1086,13 +1052,12 @@ int main(int argc, char* argv[]) {
         return added;
     };
 
-    // ========================================================================
-    // VÒNG LẶP CHÍNH CỦA ỨNG DỤNG (60 FPS)
-    // ========================================================================
+    // --- Vòng lặp chính ---
     while (!WindowShouldClose()) {
         const float dt = GetFrameTime();
         const float nowSec = static_cast<float>(GetTime());
 
+        // Đồng bộ tọa độ chuột với tỷ lệ HiDPI của cửa sổ để vùng bấm khớp chính xác vị trí vẽ
         const Vector2 dpi = GetWindowScaleDPI();
         const float scaleX = std::clamp(dpi.x, 1.0f, 3.0f);
         const float scaleY = std::clamp(dpi.y, 1.0f, 3.0f);
@@ -1107,6 +1072,7 @@ int main(int argc, char* argv[]) {
             snackbarTimer = std::max(0.0f, snackbarTimer - dt);
         }
 
+        // Cập nhật mượt hiệu ứng biến hình FAB, đĩa quay và sóng nhạc giả lập
         fabMorph += ((isPlaying ? 1.0f : 0.0f) - fabMorph) * std::min(1.0f, dt * 11.0f);
 
         if (isPlaying) {
@@ -1123,7 +1089,7 @@ int main(int argc, char* argv[]) {
             spectrumHeights[i] += (targetH - spectrumHeights[i]) * std::min(1.0f, dt * 14.0f);
         }
 
-        // --- A. CẬP NHẬT ÂM THANH & CHUYỂN BÀI TỰ ĐỘNG ---
+        // Bơm buffer cho stream âm thanh và tự động chuyển bài khi phát chạm cuối file
         if (isMusicLoaded && isPlaying) {
             UpdateMusicStream(currentMusic);
 
@@ -1146,7 +1112,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // --- B. KÉO THẢ FILE HOẶC THƯ MỤC TỪ WINDOWS EXPLORER ---
+        // Nhận file hoặc thư mục người dùng kéo thả thẳng từ Explorer vào cửa sổ
         if (IsFileDropped()) {
             FilePathList dropped = LoadDroppedFiles();
             int added = 0;
@@ -1165,89 +1131,99 @@ int main(int argc, char* argv[]) {
             UnloadDroppedFiles(dropped);
         }
 
-        if (addMenuOpen && IsKeyPressed(KEY_ESCAPE)) {
-            addMenuOpen = false;
+        // Xử lý phím mở bảng hướng dẫn (F1 hoặc Shift+/) và phím Esc để đóng overlay đang mở
+        const bool helpKeyPressed = IsKeyPressed(KEY_F1) ||
+            ((IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) && IsKeyPressed(KEY_SLASH));
+        if (helpKeyPressed) {
+            shortcutsDialogOpen = !shortcutsDialogOpen;
+            if (shortcutsDialogOpen) addMenuOpen = false;
+        }
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            if (shortcutsDialogOpen) {
+                shortcutsDialogOpen = false;
+            } else if (addMenuOpen) {
+                addMenuOpen = false;
+            }
         }
 
-        // --- C. PHÍM TẮT ĐIỀU KHIỂN ---
-        if (IsKeyPressed(KEY_SPACE)) {
-            togglePlayPause();
-        } else if (IsKeyPressed(KEY_N)) {
-            const MoveResult res = playlist.nextSong();
-            if (res == MoveResult::Moved) loadAndPlayCurrent(true);
-            else if (res == MoveResult::ReachedEnd) setStatus("Đang ở bài cuối và Lặp vòng đang TẮT!", true);
-        } else if (IsKeyPressed(KEY_P)) {
-            const MoveResult res = playlist.prevSong();
-            if (res == MoveResult::Moved) loadAndPlayCurrent(true);
-            else if (res == MoveResult::ReachedStart) setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT!", true);
-        } else if (IsKeyPressed(KEY_R)) {
-            playlist.toggleShuffle();
-            setStatus(playlist.getShuffle()
-                          ? "Đã BẬT chế độ Ngẫu nhiên."
-                          : "Đã TẮT chế độ Ngẫu nhiên (chuyển bài tuần tự).");
-        } else if (IsKeyPressed(KEY_L)) {
-            playlist.toggleRepeatAll();
-            setStatus(playlist.getRepeatAll() ? "Đã BẬT Lặp toàn bộ danh sách." : "Đã TẮT Lặp toàn bộ danh sách.");
-        } else if (IsKeyPressed(KEY_T)) {
-            isDarkTheme = !isDarkTheme;
-            setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
-        } else if (IsKeyPressed(KEY_M)) {
-            isMuted = !isMuted;
-            if (isMuted) {
-                volumeBeforeMute = volume;
-                if (isMusicLoaded) SetMusicVolume(currentMusic, 0.0f);
-                setStatus("Đã tắt tiếng (Mute).");
-            } else {
-                volume = volumeBeforeMute > 0.01f ? volumeBeforeMute : 0.6f;
-                if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
-                setStatus("Đã bật lại âm thanh.");
-            }
-        } else if (IsKeyPressed(KEY_RIGHT) && isMusicLoaded) {
-            const float len = GetMusicTimeLength(currentMusic);
-            const float pos = std::min(len - 0.1f, GetMusicTimePlayed(currentMusic) + 5.0f);
-            SeekMusicStream(currentMusic, std::max(0.0f, pos));
-        } else if (IsKeyPressed(KEY_LEFT) && isMusicLoaded) {
-            const float pos = std::max(0.0f, GetMusicTimePlayed(currentMusic) - 5.0f);
-            SeekMusicStream(currentMusic, pos);
-        } else if (IsKeyPressed(KEY_UP)) {
-            isMuted = false;
-            volume = std::min(1.0f, volume + 0.05f);
-            if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
-        } else if (IsKeyPressed(KEY_DOWN)) {
-            volume = std::max(0.0f, volume - 0.05f);
-            isMuted = (volume <= 0.001f);
-            if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
-        } else if (IsKeyPressed(KEY_DELETE) && !playlist.isEmpty()) {
-            const std::string removed = playlist.getCurrent()->title;
-            if (playlist.deleteCurrentSong()) {
-                if (playlist.isEmpty()) {
-                    setStatus("Đã xóa \"" + removed + "\". Danh sách hiện rỗng.");
+        // Chỉ xử lý các phím tắt điều khiển phát khi hộp thoại phím tắt đang đóng
+        if (!shortcutsDialogOpen) {
+            if (IsKeyPressed(KEY_SPACE)) {
+                togglePlayPause();
+            } else if (IsKeyPressed(KEY_N)) {
+                const MoveResult res = playlist.nextSong();
+                if (res == MoveResult::Moved) loadAndPlayCurrent(true);
+                else if (res == MoveResult::ReachedEnd) setStatus("Đang ở bài cuối và Lặp vòng đang TẮT!", true);
+            } else if (IsKeyPressed(KEY_P)) {
+                const MoveResult res = playlist.prevSong();
+                if (res == MoveResult::Moved) loadAndPlayCurrent(true);
+                else if (res == MoveResult::ReachedStart) setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT!", true);
+            } else if (IsKeyPressed(KEY_R)) {
+                playlist.toggleShuffle();
+                setStatus(playlist.getShuffle()
+                              ? "Đã BẬT chế độ Ngẫu nhiên."
+                              : "Đã TẮT chế độ Ngẫu nhiên (chuyển bài tuần tự).");
+            } else if (IsKeyPressed(KEY_L)) {
+                playlist.toggleRepeatAll();
+                setStatus(playlist.getRepeatAll() ? "Đã BẬT Lặp toàn bộ danh sách." : "Đã TẮT Lặp toàn bộ danh sách.");
+            } else if (IsKeyPressed(KEY_T)) {
+                isDarkTheme = !isDarkTheme;
+                setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
+            } else if (IsKeyPressed(KEY_M)) {
+                isMuted = !isMuted;
+                if (isMuted) {
+                    volumeBeforeMute = volume;
+                    if (isMusicLoaded) SetMusicVolume(currentMusic, 0.0f);
+                    setStatus("Đã tắt tiếng (Mute).");
                 } else {
-                    // Không tự động phát bài kế tiếp sau khi xóa; chỉ nạp sẵn sàng
-                    loadAndPlayCurrent(false);
-                    setStatus("Đã xóa \"" + removed + "\". Sẵn sàng: " + playlist.getCurrent()->title);
+                    volume = volumeBeforeMute > 0.01f ? volumeBeforeMute : 0.6f;
+                    if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
+                    setStatus("Đã bật lại âm thanh.");
+                }
+            } else if (IsKeyPressed(KEY_RIGHT) && isMusicLoaded) {
+                const float len = GetMusicTimeLength(currentMusic);
+                const float pos = std::min(len - 0.1f, GetMusicTimePlayed(currentMusic) + 5.0f);
+                SeekMusicStream(currentMusic, std::max(0.0f, pos));
+            } else if (IsKeyPressed(KEY_LEFT) && isMusicLoaded) {
+                const float pos = std::max(0.0f, GetMusicTimePlayed(currentMusic) - 5.0f);
+                SeekMusicStream(currentMusic, pos);
+            } else if (IsKeyPressed(KEY_UP)) {
+                isMuted = false;
+                volume = std::min(1.0f, volume + 0.05f);
+                if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
+            } else if (IsKeyPressed(KEY_DOWN)) {
+                volume = std::max(0.0f, volume - 0.05f);
+                isMuted = (volume <= 0.001f);
+                if (isMusicLoaded) SetMusicVolume(currentMusic, volume);
+            } else if (IsKeyPressed(KEY_DELETE) && !playlist.isEmpty()) {
+                const std::string removed = playlist.getCurrent()->title;
+                if (playlist.deleteCurrentSong()) {
+                    if (playlist.isEmpty()) {
+                        setStatus("Đã xóa \"" + removed + "\". Danh sách hiện rỗng.");
+                    } else {
+                        // Xóa trúng bài đang phát -> chỉ nạp sẵn bài kế tiếp ở trạng thái dừng, không tự phát
+                        loadAndPlayCurrent(false);
+                        setStatus("Đã xóa \"" + removed + "\". Sẵn sàng: " + playlist.getCurrent()->title);
+                    }
                 }
             }
         }
 
-        // ====================================================================
-        // D. TÍNH TOÁN BỐ CỤC MATERIAL DESIGN 3 (RESPONSIVE)
-        // ====================================================================
+        // Bố cục 2 cột co giãn theo kích thước cửa sổ
         const float pad = 24.0f;
         const float gap = 16.0f;
         const float topBarH = 72.0f;
-        const float footerH = 38.0f;
         const float bodyTop = topBarH + 8.0f;
-        const float bodyH = std::max(360.0f, winH - bodyTop - footerH - 12.0f);
+        const float bodyH = std::max(360.0f, winH - bodyTop - pad);
 
-        const float leftW = std::clamp(winW * 0.37f, 360.0f, 520.0f);
+        const float leftW = std::clamp(winW * 0.34f, 360.0f, 600.0f);
         const float rightX = pad + leftW + gap;
         const float rightW = std::max(500.0f, winW - rightX - pad);
         const float playerH = bodyH;
 
         const Vector2 mousePos = GetMousePosition();
 
-        // Tính trước vùng thẻ bên trái & menu [Thêm nhạc] để chặn toàn bộ hover/scroll/click nền khi menu mở
+        // Tính trước tọa độ nút [Thêm nhạc] và menu thả xuống để chặn bấm xuyên xuống nền và hỗ trợ click ra ngoài để đóng
         const Rectangle leftPanel = {pad, bodyTop, leftW, bodyH};
         const float actionInnerW = leftPanel.width - 40.0f;
         const float actionGap = 10.0f;
@@ -1258,8 +1234,8 @@ int main(int argc, char* argv[]) {
         const float menuW = std::max(btnAddMusicRect.width, 224.0f);
         const Rectangle addMenuRect = {btnAddMusicRect.x, btnAddMusicRect.y + btnAddMusicRect.height + 6.0f, menuW, 108.0f};
 
-        // Khi menu thả xuống [Thêm nhạc] đang mở, chặn toàn bộ hover/scroll/click vào lớp giao diện bên dưới
-        const bool allowBgInput = !addMenuOpen;
+        // Khóa tương tác với các control bên dưới khi menu thả xuống hoặc dialog phím tắt đang mở
+        const bool allowBgInput = !addMenuOpen && !shortcutsDialogOpen;
         const bool anyMouseDismiss = IsMouseButtonPressed(MOUSE_LEFT_BUTTON) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON);
         if (addMenuOpen && anyMouseDismiss &&
             !CheckCollisionPointRec(mousePos, addMenuRect) &&
@@ -1270,14 +1246,14 @@ int main(int argc, char* argv[]) {
         BeginDrawing();
         ClearBackground(th.surface);
 
-        // --- 1. TOP APP BAR (M3) ---
+        // Thanh tiêu đề trên cùng: logo, nút mở bảng phím tắt (?) và nút chuyển giao diện Sáng/Tối
         const Rectangle brandBox = {pad, 15.0f, 40.0f, 40.0f};
         DrawRectangleRounded(brandBox, cornerRoundness(brandBox, 12.0f), 12, th.primaryContainer);
         drawIconMusicNote({brandBox.x + 19.0f, brandBox.y + 20.0f}, 1.0f, th.onPrimaryContainer);
 
         drawTextVN(fonts.titleBold, "Playlist Studio", {pad + 52.0f, brandBox.y + (brandBox.height - kFontTitle) * 0.5f}, kFontTitle, th.onSurface);
 
-        // Nút chuyển Dark / Light Theme (góc phải Top App Bar)
+        // Nút Sáng/Tối & nút (?)
         const Vector2 themeCenter = {winW - pad - 20.0f, 35.0f};
         const bool themeHover = allowBgInput && CheckCollisionPointCircle(mousePos, themeCenter, 20.0f);
         const bool themePress = themeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
@@ -1285,51 +1261,72 @@ int main(int argc, char* argv[]) {
         DrawCircleV(themeCenter, 20.0f, th.surfaceHigh);
         drawM3CircleStateLayer(themeCenter, 20.0f, th.onSurface, themeHover, themePress);
         if (isDarkTheme) {
-            drawIconSun(themeCenter, 0.95f, th.onSurface);
+            drawIconSun(themeCenter, 1.0f, th.onSurface);
         } else {
-            drawIconMoon(themeCenter, 0.95f, th.onSurface, th.surfaceHigh);
+            drawIconMoon(themeCenter, 1.0f, th.onSurface, th.surfaceHigh);
         }
         if (themeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             isDarkTheme = !isDarkTheme;
             setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
         }
 
-        // Các Filter Chips tương tác trực tiếp + Assist Chip đếm bài
-        float chipCursorX = themeCenter.x - 20.0f - 10.0f;
+        const Vector2 helpCenter = {themeCenter.x - 50.0f, 35.0f};
+        const bool helpHover = !addMenuOpen && CheckCollisionPointCircle(mousePos, helpCenter, 20.0f);
+        const bool helpPress = helpHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+        if (helpHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+        DrawCircleV(helpCenter, 20.0f, shortcutsDialogOpen ? th.primaryContainer : th.surfaceHigh);
+        drawM3CircleStateLayer(helpCenter, 20.0f,
+                               shortcutsDialogOpen ? th.onPrimaryContainer : th.onSurface,
+                               helpHover, helpPress);
+        {
+            constexpr float kHelpQPx = 20.0f;
+            const Vector2 qSz = MeasureTextEx(fonts.titleBold, "?", kHelpQPx, 0.0f);
+            drawTextVN(fonts.titleBold, "?",
+                       {helpCenter.x - qSz.x * 0.5f, helpCenter.y - qSz.y * 0.5f - 0.5f},
+                       kHelpQPx, shortcutsDialogOpen ? th.onPrimaryContainer : th.onSurface);
+        }
+        if (helpHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+            shortcutsDialogOpen = !shortcutsDialogOpen;
+            if (shortcutsDialogOpen) addMenuOpen = false;
+        }
+
         const bool repOn = playlist.getRepeatAll();
         const bool shufOn = playlist.getShuffle();
 
-        if (drawM3FilterChip(fonts.smBold, chipCursorX, 18.0f, "Lặp vòng", repOn, th, desiredCursor, chipCursorX, allowBgInput)) {
-            playlist.toggleRepeatAll();
-            setStatus(playlist.getRepeatAll() ? "Đã BẬT chế độ Lặp vòng." : "Đã TẮT chế độ Lặp vòng.");
-        }
-        if (drawM3FilterChip(fonts.smBold, chipCursorX, 18.0f, "Ngẫu nhiên", shufOn, th, desiredCursor, chipCursorX, allowBgInput)) {
-            playlist.toggleShuffle();
-            setStatus(playlist.getShuffle()
-                          ? "Đã BẬT chế độ Ngẫu nhiên."
-                          : "Đã TẮT chế độ Ngẫu nhiên (tuần tự).");
-        }
-
-        const int curIdx = playlist.getCurrentIndex();
-        const std::string statsChip = (curIdx >= 0 ? std::to_string(curIdx + 1) + "/" + std::to_string(playlist.getSize()) : "0/0") +
-                                      "  •  " + std::to_string(playlist.getSize()) + " bài";
-        const Vector2 statsSz = MeasureTextEx(fonts.smBold, statsChip.c_str(), kFontSm, 0.0f);
-        const float statsW = statsSz.x + 26.0f;
-        const Rectangle statsRect = {chipCursorX - statsW, 18.0f, statsW, 34.0f};
-        DrawRectangleRounded(statsRect, cornerRoundness(statsRect, 8.0f), 10, th.surfaceContainer);
-        drawTextVN(fonts.smBold, statsChip,
-                   {statsRect.x + 13.0f, statsRect.y + (statsRect.height - statsSz.y) * 0.5f},
-                   kFontSm, th.onSurfaceVariant);
-
-        // --- 2. KHU VỰC BÊN TRÁI: M3 TONAL SURFACE LIST (BO 28PX) ---
+        // Cột trái: danh sách phát, pill đếm bài, nút hành động và vùng cuộn cắt khung
         drawM3Card(leftPanel, 28.0f, th.surfaceLow, th.shadow);
 
         drawTextVN(fonts.bodyBold, "Danh sách phát", {leftPanel.x + 22.0f, leftPanel.y + 16.0f}, kFontBody, th.onSurface);
+        {
+            const int totalSongs = playlist.getSize();
+            const int curIdx = playlist.getCurrentIndex();
+            const std::string countLabel = (totalSongs <= 0)
+                ? "0 bài"
+                : (curIdx >= 0
+                       ? ("Bài " + std::to_string(curIdx + 1) + " / " + std::to_string(totalSongs))
+                       : (std::to_string(totalSongs) + " bài"));
+            const Vector2 countSz = MeasureTextEx(fonts.smBold, countLabel.c_str(), kFontSm, 0.0f);
+            const float countW = countSz.x + 24.0f;
+            const float countH = 24.0f;
+            const Rectangle countPill = {
+                leftPanel.x + leftPanel.width - 20.0f - countW,
+                leftPanel.y + 12.5f,
+                countW,
+                countH
+            };
+            const Color countBg = (totalSongs > 0) ? th.secondaryContainer : th.surfaceHigh;
+            const Color countFg = (totalSongs > 0) ? th.onSecondaryContainer : th.onSurfaceVariant;
+            DrawRectangleRounded(countPill, cornerRoundness(countPill, 12.0f), 10, countBg);
+            drawTextVN(fonts.smBold, countLabel,
+                       {countPill.x + (countPill.width - countSz.x) * 0.5f,
+                        countPill.y + (countPill.height - countSz.y) * 0.5f - 0.5f},
+                       kFontSm, countFg);
+        }
         drawTextVN(fonts.smReg,
                    fitTextUTF8(fonts.smReg, "Kéo thả .mp3/.wav vào cửa sổ hoặc chọn bài từ máy", kFontSm, leftPanel.width - 44.0f),
                    {leftPanel.x + 22.0f, leftPanel.y + 39.0f}, kFontSm, th.onSurfaceVariant);
 
-        // Vẽ nút [Thêm nhạc] (căn chữ và icon thẳng hàng theo trục ngang quang học)
+        // Nút [Thêm nhạc]
         {
             const bool addHover = CheckCollisionPointRec(mousePos, btnAddMusicRect);
             const bool addPress = addHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
@@ -1362,54 +1359,13 @@ int main(int argc, char* argv[]) {
         DrawLine(static_cast<int>(leftPanel.x + 20), static_cast<int>(leftPanel.y + 116),
                  static_cast<int>(leftPanel.x + leftPanel.width - 20), static_cast<int>(leftPanel.y + 116), th.outlineVariant);
 
+        // Chỉ ghi nhận hành động chọn/xóa trong khi duyệt vòng rồi xử lý sau vòng lặp để tránh hỏng iterator
         SongNode* pendingDelete = nullptr;
         SongNode* pendingSelect = nullptr;
 
-        SongNode* curPtrForPanel = playlist.getCurrent();
         SongNode* nextUpPtr = playlist.getUpcoming();
-        const bool hasNextUpBanner = (nextUpPtr != nullptr && nextUpPtr != curPtrForPanel);
 
-        // Banner "Tiếp theo" nhỏ gọn ngay đầu danh sách (click để phát ngay, cập nhật tức thì khi bật/tắt Ngẫu nhiên)
-        if (hasNextUpBanner) {
-            const Rectangle nextBanner = {leftPanel.x + 14.0f, leftPanel.y + 122.0f, leftPanel.width - 28.0f, 34.0f};
-            const bool nextHover = allowBgInput && CheckCollisionPointRec(mousePos, nextBanner);
-            const bool nextPress = nextHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
-            if (nextHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-
-            const float bnRnd = cornerRoundness(nextBanner, 12.0f);
-            const Color bnBg  = shufOn ? th.tertiaryContainer : th.surfaceHigh;
-            const Color bnFg  = shufOn ? th.onTertiaryContainer : th.onSurface;
-            const Color bnSub = shufOn ? th.onTertiaryContainer : th.primary;
-            DrawRectangleRounded(nextBanner, bnRnd, 10, bnBg);
-            drawM3StateLayer(nextBanner, 12.0f, bnFg, nextHover, nextPress);
-            DrawRectangleRoundedLinesEx(nextBanner, bnRnd, 10, 1.0f,
-                                        shufOn ? th.tertiaryContainer : th.outlineVariant);
-
-            const Vector2 bnIconPos = {nextBanner.x + 18.0f, nextBanner.y + nextBanner.height * 0.5f};
-            if (shufOn) {
-                drawIconShuffle(bnIconPos, 0.80f, bnSub);
-            } else {
-                drawIconSkipNext(bnIconPos, 0.80f, bnSub);
-            }
-
-            const std::string bnPrefix = "Tiếp theo: ";
-            const float bnPrefixW = measureVN(fonts.smBold, bnPrefix, kFontSm);
-            const float bnTextY = nextBanner.y + (nextBanner.height - kFontSm) * 0.5f;
-            drawTextVN(fonts.smBold, bnPrefix, {nextBanner.x + 34.0f, bnTextY}, kFontSm, bnSub);
-
-            const float titleAvailW = (nextBanner.x + nextBanner.width - 12.0f) - (nextBanner.x + 34.0f + bnPrefixW);
-            if (titleAvailW > 20.0f) {
-                drawTextVN(fonts.smReg,
-                           fitTextUTF8(fonts.smReg, nextUpPtr->title, kFontSm, titleAvailW),
-                           {nextBanner.x + 34.0f + bnPrefixW, bnTextY}, kFontSm, bnFg);
-            }
-
-            if (nextHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                pendingSelect = nextUpPtr;
-            }
-        }
-
-        const float listTopY = hasNextUpBanner ? (leftPanel.y + 162.0f) : (leftPanel.y + 122.0f);
+        const float listTopY = leftPanel.y + 122.0f;
         const Rectangle listViewport = {leftPanel.x + 12.0f, listTopY, leftPanel.width - 28.0f, (leftPanel.y + leftPanel.height - 12.0f) - listTopY};
         currentViewportH = listViewport.height;
         const float rowHeight = 72.0f;
@@ -1509,8 +1465,7 @@ int main(int argc, char* argv[]) {
                     DrawRectangleRounded(rowRect, rowRnd, 14, rowBg);
                     drawM3StateLayer(rowRect, 20.0f, rowInk, rowHover, rowPress);
                     if (isNextUp) {
-                        DrawRectangleRoundedLinesEx(rowRect, rowRnd, 14, 1.5f,
-                                                    shufOn ? th.tertiaryContainer : th.outlineVariant);
+                        DrawRectangleRoundedLinesEx(rowRect, rowRnd, 14, 1.0f, colorWithAlpha(th.primary, 85));
                     }
 
                     if (isCur) {
@@ -1550,15 +1505,21 @@ int main(int argc, char* argv[]) {
                                        {metaX, rowRect.y + 41.0f}, kFontSm, rowSub);
                         }
                     } else if (isNextUp) {
-                        const char* nextTagText = "TIẾP THEO";
-                        const Color tagBg = shufOn ? th.tertiaryContainer : th.secondaryContainer;
-                        const Color tagFg = shufOn ? th.onTertiaryContainer : th.onSecondaryContainer;
+                        const char* nextTagText = "Tiếp theo";
                         const Vector2 sz = MeasureTextEx(fonts.smBold, nextTagText, kFontSm, 0.0f);
-                        const Rectangle tag = {metaX, rowRect.y + 38.0f, sz.x + 14.0f, 22.0f};
-                        DrawRectangleRounded(tag, cornerRoundness(tag, 8.0f), 8, tagBg);
+                        const float iconSpan = 16.0f;
+                        const Rectangle tag = {metaX, rowRect.y + 39.0f, iconSpan + sz.x + 16.0f, 20.0f};
+                        const float tagRnd = cornerRoundness(tag, 10.0f);
+                        DrawRectangleRounded(tag, tagRnd, 8, th.secondaryContainer);
+                        const Vector2 tagIcPos = {tag.x + 12.0f, tag.y + tag.height * 0.5f};
+                        if (shufOn) {
+                            drawIconShuffle(tagIcPos, 0.68f, th.primary);
+                        } else {
+                            drawIconSkipNext(tagIcPos, 0.68f, th.primary);
+                        }
                         drawTextVN(fonts.smBold, nextTagText,
-                                   {tag.x + (tag.width - sz.x) * 0.5f, tag.y + (tag.height - sz.y) * 0.5f},
-                                   kFontSm, tagFg);
+                                   {tag.x + 6.0f + iconSpan, tag.y + (tag.height - sz.y) * 0.5f - 0.5f},
+                                   kFontSm, th.onSecondaryContainer);
                         metaX += tag.width + 8.0f;
                         const float remW = (rowRect.x + rowRect.width - 52.0f) - metaX;
                         if (remW >= 40.0f) {
@@ -1570,11 +1531,10 @@ int main(int argc, char* argv[]) {
                                    {metaX, rowRect.y + 41.0f}, kFontSm, rowSub);
                     }
 
-                    // Nút icon xóa kiểu Material 3
                     if (delHover) {
                         DrawCircleV(delCenter, 18.0f, th.errorContainer);
                     }
-                    drawIconTrash(delCenter, 0.88f, delHover ? th.onErrorContainer : rowSub);
+                    drawIconTrash(delCenter, 0.94f, delHover ? th.onErrorContainer : rowSub);
 
                     if (inViewport && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
                         if (delHover) {
@@ -1593,7 +1553,6 @@ int main(int argc, char* argv[]) {
         EndScissorMode();
 
         if (pendingSelect != nullptr) {
-            // Chỉ chuyển và phát khi click vào một bài KHÁC bài hiện tại
             if (pendingSelect != playlist.getCurrent() && playlist.setCurrent(pendingSelect)) {
                 loadAndPlayCurrent(true);
             }
@@ -1605,7 +1564,7 @@ int main(int argc, char* argv[]) {
                 if (playlist.isEmpty()) {
                     setStatus("Đã xóa \"" + removedTitle + "\". Danh sách hiện đang rỗng.");
                 } else if (deletedWasCurrent) {
-                    // Xóa đúng bài đang phát -> dừng phát, chỉ chuyển `current` sang bài tiếp theo ở trạng thái sẵn sàng
+                    // xóa bài đang phát -> dừng và nạp sẵn bài kế, không tự phát
                     loadAndPlayCurrent(false);
                     setStatus("Đã xóa \"" + removedTitle + "\". Sẵn sàng: " + playlist.getCurrent()->title);
                 } else {
@@ -1614,80 +1573,53 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // LƯU Ý AN TOÀN CON TRỎ (Tránh lỗi Use-After-Free / Dangling Pointer):
-        // Luôn lấy lại `playlist.getCurrent()` SAU KHI xử lý `deleteSong(pendingDelete)`.
-        // Nếu lấy trước đó, khi xóa bài cuối cùng hoặc bài đang phát, con trỏ cũ đã bị `delete`
-        // thu hồi RAM và sẽ làm crash ứng dụng khi vẽ `playerPanel` bên dưới.
+        // Phải lấy lại current và upcoming sau khi deleteSong để không trỏ nhầm vào node vừa bị thu hồi bộ nhớ
         SongNode* curSong = playlist.getCurrent();
+        SongNode* playerNextUp = playlist.getUpcoming();
+        const bool hasPlayerNextUp = (curSong != nullptr && playerNextUp != nullptr && playerNextUp != curSong);
 
-        // --- 4. KHU VỰC BÊN PHẢI: TRÌNH PHÁT M3 EXPRESSIVE TOÀN CHIỀU CAO (BO 28PX) ---
+        // Cột phải: khung trình phát và hệ số phóng đại theo diện tích vùng phát khi phóng to cửa sổ
         const Rectangle playerPanel = {rightX, bodyTop, rightW, playerH};
         drawM3Card(playerPanel, 28.0f, th.surfaceContainer, th.shadow);
 
+        const float uiScale   = std::clamp(std::min(playerPanel.width / 680.0f, playerPanel.height / 616.0f), 1.0f, 1.42f);
+        const float ctrlScale = 1.0f + (uiScale - 1.0f) * 0.68f;
+        const float textScale = 1.0f + (uiScale - 1.0f) * 0.72f;
+        const float pillScale = 1.0f + (uiScale - 1.0f) * 0.62f;
+
+        // Tính chiều cao các thành phần từ dưới lên để định cỡ ảnh bìa (tối đa 480px) và chia đều khoảng hở dư
         const float centerX = std::floor(playerPanel.x + playerPanel.width * 0.5f + 0.5f);
-        const float contentW = std::min(playerPanel.width - 64.0f, 540.0f);
-        const float contentLeft = centerX - contentW * 0.5f;
-        const float usableH = playerPanel.height - 34.0f;
-        const float artSize = std::clamp(usableH - 358.0f, 108.0f, 208.0f);
-        const float stackH = 342.0f + artSize;
-        float curY = playerPanel.y + std::max(14.0f, (usableH - stackH) * 0.5f);
+        const float padX = std::clamp(playerPanel.width * 0.055f, 26.0f, 64.0f);
+        const float padY = std::clamp(playerPanel.height * 0.05f, 22.0f, 48.0f);
+        const float contentW = std::min(playerPanel.width - padX * 2.0f, 1140.0f);
+        const float contentLeft = std::floor(centerX - contentW * 0.5f + 0.5f);
+        const float innerH = playerPanel.height - padY * 2.0f;
 
-        // Hàng 1: Pill trạng thái phát + định dạng file + thể loại + năm phát hành (căn giữa)
-        if (curSong != nullptr) {
-            const std::string stateStr = isPlaying ? "ĐANG PHÁT" : (isPaused ? "TẠM DỪNG" : "SẴN SÀNG");
-            const Color statePillBg = isPlaying ? th.primaryContainer : th.surfaceHigh;
-            const Color stateTextCol = isPlaying ? th.onPrimaryContainer : th.onSurfaceVariant;
-            const Vector2 stateSz = MeasureTextEx(fonts.smBold, stateStr.c_str(), kFontSm, 0.0f);
-            const float stateW = stateSz.x + 20.0f;
+        const float seekBodyH    = std::round(44.0f * uiScale);
+        const float ctrlBodyH    = std::round(58.0f * ctrlScale);
+        const float dockBodyH    = std::round(36.0f * pillScale);
+        const float baseHeroDiv  = std::round(24.0f * uiScale);
+        const float baseDivSeek  = std::round(20.0f * uiScale);
+        const float baseSeekCtrl = std::round(16.0f * uiScale);
+        const float baseCtrlDock = std::round(18.0f * uiScale);
+        const float baseDeckH    = baseHeroDiv + baseDivSeek + seekBodyH + baseSeekCtrl + ctrlBodyH + baseCtrlDock + dockBodyH;
 
-            std::string extBadge = toUpperAscii(utf8ToPath(curSong->filePath).extension().string());
-            if (!extBadge.empty() && extBadge.front() == '.') extBadge.erase(extBadge.begin());
-            const Vector2 extSz = extBadge.empty() ? Vector2{0.0f, 0.0f} : MeasureTextEx(fonts.smBold, extBadge.c_str(), kFontSm, 0.0f);
-            const float extW = extBadge.empty() ? 0.0f : (extSz.x + 18.0f);
+        const float artSize = std::clamp(std::min(innerH - baseDeckH, contentW * 0.45f), 196.0f, 480.0f);
+        const float extraH = std::max(0.0f, innerH - (artSize + baseDeckH));
+        const float slack = std::min(extraH, 160.0f * uiScale);
 
-            const std::string genreBadge = curSong->genre.empty() ? "" : fitTextUTF8(fonts.smBold, curSong->genre, kFontSm, 150.0f);
-            const Vector2 genreSz = genreBadge.empty() ? Vector2{0.0f, 0.0f} : MeasureTextEx(fonts.smBold, genreBadge.c_str(), kFontSm, 0.0f);
-            const float genreW = genreBadge.empty() ? 0.0f : (genreSz.x + 18.0f);
+        const float heroToDivGap  = baseHeroDiv + slack * 0.24f;
+        const float divToSeekGap  = baseDivSeek + slack * 0.22f;
+        const float seekToCtrlGap = baseSeekCtrl + slack * 0.27f;
+        const float ctrlToDockGap = baseCtrlDock + slack * 0.27f;
 
-            const std::string yearBadge = curSong->year;
-            const Vector2 yearSz = yearBadge.empty() ? Vector2{0.0f, 0.0f} : MeasureTextEx(fonts.smBold, yearBadge.c_str(), kFontSm, 0.0f);
-            const float yearW = yearBadge.empty() ? 0.0f : (yearSz.x + 18.0f);
+        const float usedH = artSize + heroToDivGap + divToSeekGap + seekBodyH + seekToCtrlGap + ctrlBodyH + ctrlToDockGap + dockBodyH;
+        float curY = playerPanel.y + padY + std::max(0.0f, (innerH - usedH) * 0.5f);
 
-            float badgesTotalW = stateW;
-            if (extW > 0.0f) badgesTotalW += 8.0f + extW;
-            const bool showGenre = (genreW > 0.0f) && (badgesTotalW + 8.0f + genreW <= contentW);
-            if (showGenre) badgesTotalW += 8.0f + genreW;
-            const bool showYear = (yearW > 0.0f) && (badgesTotalW + 8.0f + yearW <= contentW);
-            if (showYear) badgesTotalW += 8.0f + yearW;
-
-            float bx = centerX - badgesTotalW * 0.5f;
-            auto drawTopPill = [&](const std::string& lbl, Vector2 sz, float pillW, Color bg, Color fg) {
-                const Rectangle r = {bx, curY, pillW, 26.0f};
-                DrawRectangleRounded(r, cornerRoundness(r, 8.0f), 8, bg);
-                drawTextVN(fonts.smBold, lbl,
-                           {r.x + (r.width - sz.x) * 0.5f, r.y + (r.height - sz.y) * 0.5f},
-                           kFontSm, fg);
-                bx += pillW + 8.0f;
-            };
-
-            drawTopPill(stateStr, stateSz, stateW, statePillBg, stateTextCol);
-            if (extW > 0.0f) drawTopPill(extBadge, extSz, extW, th.surfaceHigh, th.onSurfaceVariant);
-            if (showGenre)   drawTopPill(genreBadge, genreSz, genreW, th.tertiaryContainer, th.onTertiaryContainer);
-            if (showYear)    drawTopPill(yearBadge, yearSz, yearW, th.surfaceHigh, th.onSurfaceVariant);
-        } else {
-            const Vector2 emptyTagSz = MeasureTextEx(fonts.smBold, "TRỐNG", kFontSm, 0.0f);
-            const float tagW = emptyTagSz.x + 22.0f;
-            const Rectangle emptyTag = {centerX - tagW * 0.5f, curY, tagW, 26.0f};
-            DrawRectangleRounded(emptyTag, cornerRoundness(emptyTag, 8.0f), 8, th.surfaceHigh);
-            drawTextVN(fonts.smBold, "TRỐNG",
-                       {emptyTag.x + (emptyTag.width - emptyTagSz.x) * 0.5f, emptyTag.y + (emptyTag.height - emptyTagSz.y) * 0.5f},
-                       kFontSm, th.onSurfaceVariant);
-        }
-        curY += 40.0f;
-
-        // Hàng 2: Ảnh bìa album nhúng (nếu có) hoặc đĩa vinyl trung tâm
-        const Rectangle artBox = {centerX - artSize * 0.5f, curY, artSize, artSize};
-        const float artRnd = cornerRoundness(artBox, 28.0f);
+        // Hero 2 cột: ảnh bìa + metadata & sóng nhạc
+        const float heroGapX = std::clamp(contentW * 0.045f, 24.0f, 48.0f);
+        const Rectangle artBox = {contentLeft, curY, artSize, artSize};
+        const float artRnd = cornerRoundness(artBox, std::round(28.0f * ctrlScale));
         DrawRectangleRounded({artBox.x, artBox.y + 4.0f, artBox.width, artBox.height}, artRnd, 16, th.shadow);
 
         if (curSong != nullptr && hasCurrentCover && currentCoverTex.id != 0) {
@@ -1716,77 +1648,143 @@ int main(int argc, char* argv[]) {
             DrawCircleV(discCenter, discR * 0.30f, th.primary);
             DrawCircleV(discCenter, std::max(4.5f, artSize * 0.032f), th.surface);
         }
-        curY += artSize + 18.0f;
 
-        // Hàng 3: Tên bài hát, Ca sĩ & Dòng thông số Metadata (căn giữa)
+        const float infoX = artBox.x + artBox.width + heroGapX;
+        const float infoW = std::max(160.0f, (contentLeft + contentW) - infoX);
+
+        const bool useLargeFonts = (uiScale > 1.05f);
+        const Font& titleFont    = useLargeFonts ? fonts.heroBold : fonts.titleBold;
+        const Font& metaLblFont  = useLargeFonts ? fonts.heroReg  : fonts.bodyReg;
+        const Font& metaValFont  = useLargeFonts ? fonts.heroMed  : fonts.bodyBold;
+        const Font& pillBoldFont = useLargeFonts ? fonts.heroMed  : fonts.smBold;
+        const Font& pillRegFont  = useLargeFonts ? fonts.heroReg  : fonts.smReg;
+
+        const float titlePx     = std::round(kFontTitle * uiScale);
+        const float metaPx      = std::round(kFontBody * textScale);
+        const float pillPx      = std::round(kFontSm * pillScale);
+        const float metaRowStep = std::round(26.0f * (1.0f + (uiScale - 1.0f) * 0.85f));
+        const float techPillH   = std::round(26.0f * pillScale);
+        const float specMaxH    = std::round(28.0f * uiScale);
+
         if (curSong != nullptr) {
-            const std::string mainTitle = fitTextUTF8(fonts.titleBold, curSong->title, kFontTitle, contentW);
-            const float mainTitleW = measureVN(fonts.titleBold, mainTitle, kFontTitle);
-            drawTextVN(fonts.titleBold, mainTitle, {centerX - mainTitleW * 0.5f, curY}, kFontTitle, th.onSurface);
-
-            const std::string primarySubRaw = !curSong->artist.empty()
-                ? curSong->artist
-                : (!curSong->album.empty() ? curSong->album : pathToUtf8(utf8ToPath(curSong->filePath).filename()));
-            const std::string primarySub = fitTextUTF8(fonts.bodyReg, primarySubRaw, kFontBody, contentW);
-            const float primarySubW = measureVN(fonts.bodyReg, primarySub, kFontBody);
-            drawTextVN(fonts.bodyReg, primarySub, {centerX - primarySubW * 0.5f, curY + 34.0f}, kFontBody, th.onSurfaceVariant);
-
-            std::string techMeta;
-            auto appendMetaPart = [&](const std::string& part) {
+            auto appendSep = [](std::string& target, const std::string& part) {
                 if (part.empty()) return;
-                if (!techMeta.empty()) techMeta += "  •  ";
-                techMeta += part;
+                if (!target.empty()) target += "  •  ";
+                target += part;
             };
-            if (!curSong->album.empty() && curSong->album != curSong->artist) {
-                appendMetaPart("Album: " + curSong->album);
-            } else if (!curSong->album.empty() && curSong->artist.empty()) {
-                // Đã hiển thị album ở dòng trên
-            } else if (!curSong->album.empty()) {
-                appendMetaPart("Album: " + curSong->album);
+
+            struct MetaRow {
+                const char* label;
+                std::string value;
+            };
+            MetaRow rows[4];
+            int rowCount = 0;
+            if (!curSong->artist.empty()) rows[rowCount++] = {"Nghệ sĩ: ", curSong->artist};
+            if (!curSong->album.empty())  rows[rowCount++] = {"Album: ",   curSong->album};
+            if (!curSong->genre.empty())  rows[rowCount++] = {"Thể loại: ", curSong->genre};
+            if (!curSong->year.empty())   rows[rowCount++] = {"Năm: ",     curSong->year};
+            if (rowCount == 0) {
+                rows[rowCount++] = {"Tệp: ", pathToUtf8(utf8ToPath(curSong->filePath).filename())};
             }
+
+            // Pill thông số kỹ thuật
+            std::string techSpec;
+            std::string extBadge = toUpperAscii(utf8ToPath(curSong->filePath).extension().string());
+            if (!extBadge.empty() && extBadge.front() == '.') extBadge.erase(extBadge.begin());
+            appendSep(techSpec, extBadge);
             if (curSong->bitrateKbps > 0) {
-                appendMetaPart(std::to_string(curSong->bitrateKbps) + " kbps");
+                appendSep(techSpec, std::to_string(curSong->bitrateKbps) + " kbps");
             }
             if (curSong->sampleRateHz > 0) {
-                appendMetaPart(formatSampleRateKhz(curSong->sampleRateHz));
+                appendSep(techSpec, formatSampleRateKhz(curSong->sampleRateHz));
             }
-            if (curSong->channels == 1) appendMetaPart("Mono");
-            else if (curSong->channels == 2) appendMetaPart("Stereo");
-            else if (curSong->channels > 2) appendMetaPart(std::to_string(curSong->channels) + " kênh");
+            if (curSong->channels == 1) appendSep(techSpec, "Mono");
+            else if (curSong->channels == 2) appendSep(techSpec, "Stereo");
+            else if (curSong->channels > 2) appendSep(techSpec, std::to_string(curSong->channels) + " kênh");
 
-            if (techMeta.empty()) {
-                techMeta = pathToUtf8(utf8ToPath(curSong->filePath).filename());
+            const float titleToMetaGap = std::round(10.0f * textScale);
+            const float metaToPillGap  = std::round(10.0f * pillScale);
+            const float specGapY       = std::round(18.0f * uiScale);
+
+            float rightColH = titlePx + titleToMetaGap + static_cast<float>(rowCount) * metaRowStep;
+            if (!techSpec.empty()) rightColH += metaToPillGap + techPillH;
+            rightColH += specGapY + specMaxH;
+
+            const float infoY = curY + std::max(4.0f, (artSize - rightColH) * 0.5f);
+            float iy = infoY;
+
+            const std::string mainTitle = fitTextUTF8(titleFont, curSong->title, titlePx, infoW);
+            drawTextVN(titleFont, mainTitle, {infoX, iy}, titlePx, th.onSurface);
+            iy += titlePx + titleToMetaGap;
+
+            for (int r = 0; r < rowCount; ++r) {
+                const float lblW = measureVN(metaLblFont, rows[r].label, metaPx);
+                drawTextVN(metaLblFont, rows[r].label, {infoX, iy}, metaPx, th.onSurfaceVariant);
+                const float valAvailW = std::max(40.0f, infoW - lblW);
+                const std::string valFitted = fitTextUTF8(metaValFont, rows[r].value, metaPx, valAvailW);
+                drawTextVN(metaValFont, valFitted, {infoX + lblW, iy}, metaPx, th.onSurface);
+                iy += metaRowStep;
             }
-            const std::string techFitted = fitTextUTF8(fonts.smReg, techMeta, kFontSm, contentW);
-            const float techW = measureVN(fonts.smReg, techFitted, kFontSm);
-            drawTextVN(fonts.smReg, techFitted, {centerX - techW * 0.5f, curY + 60.0f}, kFontSm, th.onSurfaceVariant);
+
+            if (!techSpec.empty()) {
+                iy += metaToPillGap;
+                const std::string techFitted = fitTextUTF8(pillBoldFont, techSpec, pillPx, std::max(40.0f, infoW - 24.0f));
+                const Vector2 techSz = MeasureTextEx(pillBoldFont, techFitted.c_str(), pillPx, 0.0f);
+                const float techPillW = techSz.x + std::round(22.0f * pillScale);
+                const Rectangle techPill = {infoX, iy, techPillW, techPillH};
+                const float techRnd = cornerRoundness(techPill, techPillH * 0.5f);
+                DrawRectangleRounded(techPill, techRnd, 10, th.surfaceHigh);
+                DrawRectangleRoundedLinesEx(techPill, techRnd, 10, 1.0f, colorWithAlpha(th.outlineVariant, 120));
+                drawTextVN(pillBoldFont, techFitted,
+                           {techPill.x + (techPill.width - techSz.x) * 0.5f, techPill.y + (techPill.height - techSz.y) * 0.5f - 0.5f},
+                           pillPx, th.onSurfaceVariant);
+                iy += techPillH;
+            }
+
+            // Sóng nhạc theo bề rộng cột info
+            const int numBars = std::clamp(static_cast<int>(infoW / 14.0f), 20, 36);
+            const float barStep = infoW / static_cast<float>(numBars);
+            const float barW = std::clamp(barStep * 0.56f, 5.0f, 10.0f);
+            const float specBaseY = iy + specGapY + specMaxH;
+            for (int s = 0; s < numBars; ++s) {
+                const float h = std::min(specMaxH, spectrumHeights[s] * uiScale);
+                const float bx = infoX + static_cast<float>(s) * barStep + (barStep - barW) * 0.5f;
+                const float by = specBaseY - h;
+                DrawRectangleRounded({bx, by, barW, h}, 0.5f, 4, isPlaying ? th.primary : th.surfaceHighest);
+            }
         } else {
-            const std::string emptyTitle = fitTextUTF8(fonts.titleBold, "Chưa có bài hát được chọn", kFontTitle, contentW);
-            const float emptyTitleW = measureVN(fonts.titleBold, emptyTitle, kFontTitle);
-            drawTextVN(fonts.titleBold, emptyTitle, {centerX - emptyTitleW * 0.5f, curY}, kFontTitle, th.onSurfaceVariant);
+            const float emptyBlockH = titlePx + std::round(34.0f * textScale);
+            const float specGapY    = std::round(22.0f * uiScale);
+            const float rightColH   = emptyBlockH + specGapY + specMaxH;
+            const float infoY = curY + std::max(4.0f, (artSize - rightColH) * 0.5f);
 
-            const std::string emptySub = fitTextUTF8(fonts.bodyReg,
-                                                     "Hãy bấm [Thêm nhạc], kéo thả file/thư mục hoặc [Nhạc mẫu].",
-                                                     kFontBody, contentW);
-            const float emptySubW = measureVN(fonts.bodyReg, emptySub, kFontBody);
-            drawTextVN(fonts.bodyReg, emptySub, {centerX - emptySubW * 0.5f, curY + 34.0f}, kFontBody, th.onSurfaceVariant);
+            const std::string emptyTitle = fitTextUTF8(titleFont, "Chưa có bài hát được chọn", titlePx, infoW);
+            drawTextVN(titleFont, emptyTitle, {infoX, infoY}, titlePx, th.onSurfaceVariant);
+
+            const std::string emptySub = fitTextUTF8(metaLblFont,
+                                                     "Hãy bấm [Thêm nhạc], kéo thả file hoặc [Nhạc mẫu].",
+                                                     metaPx, infoW);
+            drawTextVN(metaLblFont, emptySub, {infoX, infoY + titlePx + std::round(8.0f * textScale)}, metaPx, th.onSurfaceVariant);
+
+            const int numBars = std::clamp(static_cast<int>(infoW / 14.0f), 20, 36);
+            const float barStep = infoW / static_cast<float>(numBars);
+            const float barW = std::clamp(barStep * 0.56f, 5.0f, 10.0f);
+            const float specBaseY = infoY + emptyBlockH + specGapY + specMaxH;
+            for (int s = 0; s < numBars; ++s) {
+                const float h = std::min(specMaxH, spectrumHeights[s] * uiScale);
+                const float bx = infoX + static_cast<float>(s) * barStep + (barStep - barW) * 0.5f;
+                const float by = specBaseY - h;
+                DrawRectangleRounded({bx, by, barW, h}, 0.5f, 4, th.surfaceHighest);
+            }
         }
-        curY += 92.0f;
+        curY += artSize + heroToDivGap;
 
-        // Hàng 4: Thanh sóng nhạc căn giữa
-        const int numBars = std::clamp(static_cast<int>(contentW / 12.0f), 16, 36);
-        const float barsTotalW = static_cast<float>(numBars - 1) * 12.0f + 6.5f;
-        const float barsStartX = centerX - barsTotalW * 0.5f;
-        const float specBaseY = curY + 28.0f;
-        for (int s = 0; s < numBars; ++s) {
-            const float h = spectrumHeights[s];
-            const float bx = barsStartX + s * 12.0f;
-            const float by = specBaseY - h;
-            DrawRectangleRounded({bx, by, 6.5f, h}, 0.5f, 4, (curSong != nullptr && isPlaying) ? th.primary : th.surfaceHighest);
-        }
-        curY += 46.0f;
+        DrawLine(static_cast<int>(contentLeft), static_cast<int>(curY),
+                 static_cast<int>(contentLeft + contentW), static_cast<int>(curY),
+                 colorWithAlpha(th.outlineVariant, 90));
+        curY += divToSeekGap;
 
-        // Hàng 5: Thanh tua M3 Expressive + bóng giá trị nổi
+        // Thanh tua & thời gian
         float playedSec = 0.0f;
         float lengthSec = 0.0f;
         if (isMusicLoaded) {
@@ -1796,8 +1794,9 @@ int main(int argc, char* argv[]) {
         }
         const float progressRatio = (lengthSec > 0.01f) ? (playedSec / lengthSec) : 0.0f;
 
-        const Rectangle seekBarBase = {contentLeft, curY + 4.0f, contentW, 6.0f};
-        const Rectangle seekHit = {seekBarBase.x, seekBarBase.y - 11.0f, seekBarBase.width, 28.0f};
+        const float seekBarH = std::round(6.0f * pillScale);
+        const Rectangle seekBarBase = {contentLeft, curY + std::round(4.0f * pillScale), contentW, seekBarH};
+        const Rectangle seekHit = {seekBarBase.x, seekBarBase.y - 11.0f, seekBarBase.width, seekBarH + 22.0f};
         const bool seekHover = allowBgInput && isMusicLoaded && lengthSec > 0.05f && CheckCollisionPointRec(mousePos, seekHit);
         if (seekHover || isDraggingSeek) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
 
@@ -1820,7 +1819,7 @@ int main(int argc, char* argv[]) {
         }
 
         const float thumbX = seekBarBase.x + seekBarBase.width * progressRatio;
-        const float thumbGap = 5.0f;
+        const float thumbGap = 5.0f * pillScale;
         const float activeW = std::max(0.0f, (thumbX - thumbGap) - seekBarBase.x);
         const float inactiveX = std::min(seekBarBase.x + seekBarBase.width, thumbX + thumbGap);
         const float inactiveW = std::max(0.0f, (seekBarBase.x + seekBarBase.width) - inactiveX);
@@ -1832,60 +1831,67 @@ int main(int argc, char* argv[]) {
             DrawRectangleRounded({inactiveX, seekBarBase.y, inactiveW, seekBarBase.height}, 0.5f, 6, th.surfaceHighest);
         }
 
-        const float thumbW = (seekHover || isDraggingSeek) ? 5.0f : 4.0f;
-        const float thumbH = (seekHover || isDraggingSeek) ? 22.0f : 18.0f;
-        const Rectangle thumbPill = {thumbX - thumbW * 0.5f, seekBarBase.y + 3.0f - thumbH * 0.5f, thumbW, thumbH};
+        const float thumbW = (seekHover || isDraggingSeek) ? std::round(5.0f * pillScale) : std::round(4.0f * pillScale);
+        const float thumbH = (seekHover || isDraggingSeek) ? std::round(22.0f * pillScale) : std::round(18.0f * pillScale);
+        const Rectangle thumbPill = {thumbX - thumbW * 0.5f, seekBarBase.y + seekBarH * 0.5f - thumbH * 0.5f, thumbW, thumbH};
         DrawRectangleRounded(thumbPill, 0.5f, 4, th.primary);
 
         if ((seekHover || isDraggingSeek) && lengthSec > 0.05f) {
             float hoverRatio = (mousePos.x - seekBarBase.x) / seekBarBase.width;
             hoverRatio = std::max(0.0f, std::min(1.0f, hoverRatio));
             const std::string tipText = formatDuration(hoverRatio * lengthSec);
-            const Vector2 tipSz = MeasureTextEx(fonts.smBold, tipText.c_str(), kFontSm, 0.0f);
-            const float tipW = tipSz.x + 20.0f;
+            const Vector2 tipSz = MeasureTextEx(pillBoldFont, tipText.c_str(), pillPx, 0.0f);
+            const float tipW = tipSz.x + std::round(20.0f * pillScale);
+            const float tipH = std::round(26.0f * pillScale);
             const float tipX = std::max(seekBarBase.x, std::min(seekBarBase.x + seekBarBase.width - tipW, mousePos.x - tipW * 0.5f));
-            const Rectangle tipRect = {tipX, seekBarBase.y - 38.0f, tipW, 26.0f};
-            DrawRectangleRounded(tipRect, cornerRoundness(tipRect, 13.0f), 8, th.primary);
-            drawTextVN(fonts.smBold, tipText, {tipRect.x + 10.0f, tipRect.y + (tipRect.height - tipSz.y) * 0.5f}, kFontSm, th.onPrimary);
+            const Rectangle tipRect = {tipX, seekBarBase.y - tipH - 12.0f, tipW, tipH};
+            DrawRectangleRounded(tipRect, cornerRoundness(tipRect, tipH * 0.5f), 8, th.primary);
+            drawTextVN(pillBoldFont, tipText, {tipRect.x + (tipRect.width - tipSz.x) * 0.5f, tipRect.y + (tipRect.height - tipSz.y) * 0.5f}, pillPx, th.onPrimary);
         }
 
-        drawTextVN(fonts.smBold, formatDuration(playedSec), {seekBarBase.x, seekBarBase.y + 14.0f}, kFontSm, th.onSurfaceVariant);
+        const float timeLabelY = seekBarBase.y + seekBarH + std::round(8.0f * pillScale);
+        drawTextVN(pillBoldFont, formatDuration(playedSec), {seekBarBase.x, timeLabelY}, pillPx, th.onSurfaceVariant);
         const std::string totalStr = formatDuration(lengthSec);
-        const float totalW = measureVN(fonts.smBold, totalStr, kFontSm);
-        drawTextVN(fonts.smBold, totalStr, {seekBarBase.x + seekBarBase.width - totalW, seekBarBase.y + 14.0f}, kFontSm, th.onSurfaceVariant);
-        curY += 52.0f;
+        const float totalW = measureVN(pillBoldFont, totalStr, pillPx);
+        drawTextVN(pillBoldFont, totalStr, {seekBarBase.x + seekBarBase.width - totalW, timeLabelY}, pillPx, th.onSurfaceVariant);
+        curY += seekBodyH + seekToCtrlGap;
 
-        // Hàng 6: Cụm nút điều khiển phát M3 Expressive căn giữa
-        const float ctrlCenterY = std::floor(curY + 28.0f + 0.5f);
-        const float fabSize = 56.0f;
+        // Cụm nút điều khiển phát
+        const float ctrlCenterY = std::floor(curY + ctrlBodyH * 0.5f + 0.5f);
+        const float fabSize = std::round(56.0f * ctrlScale);
         const Rectangle fabRect = {centerX - fabSize * 0.5f, ctrlCenterY - fabSize * 0.5f, fabSize, fabSize};
         const Vector2 playCenter = {centerX, ctrlCenterY};
         const bool playHover = allowBgInput && CheckCollisionPointRec(mousePos, fabRect);
         const bool playPress = playHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (playHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
 
-        const float fabRadius = 28.0f - 10.0f * fabMorph; // 28px (tròn) -> 18px (squircle)
+        const float fabRadius = (28.0f - 10.0f * fabMorph) * ctrlScale; // tròn -> squircle
         const float fabRnd = cornerRoundness(fabRect, fabRadius);
         DrawRectangleRounded({fabRect.x, fabRect.y + 2.0f, fabRect.width, fabRect.height}, fabRnd, 16, th.shadow);
         DrawRectangleRounded(fabRect, fabRnd, 16, th.primary);
         drawM3StateLayer(fabRect, fabRadius, th.onPrimary, playHover, playPress);
 
         if (isPlaying) {
-            drawIconPause(playCenter, 1.08f, th.onPrimary);
+            drawIconPause(playCenter, 1.32f * ctrlScale, th.onPrimary);
         } else {
-            drawIconPlay(playCenter, 1.08f, th.onPrimary);
+            drawIconPlay(playCenter, 1.32f * ctrlScale, th.onPrimary);
         }
         if (playHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             togglePlayPause();
         }
 
-        const Vector2 prevCenter = {centerX - 64.0f, ctrlCenterY};
-        const bool prevBtnHover = allowBgInput && CheckCollisionPointCircle(mousePos, prevCenter, 21.0f);
+        const float prevNextOffset = std::round(64.0f * ctrlScale);
+        const float prevNextR      = std::round(21.0f * ctrlScale);
+        const float sideOffset     = std::round(116.0f * ctrlScale);
+        const float sideR          = std::round(19.0f * ctrlScale);
+
+        const Vector2 prevCenter = {centerX - prevNextOffset, ctrlCenterY};
+        const bool prevBtnHover = allowBgInput && CheckCollisionPointCircle(mousePos, prevCenter, prevNextR);
         const bool prevBtnPress = prevBtnHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (prevBtnHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        DrawCircleV(prevCenter, 21.0f, th.surfaceHigh);
-        drawM3CircleStateLayer(prevCenter, 21.0f, th.onSurface, prevBtnHover, prevBtnPress);
-        drawIconSkipPrev(prevCenter, 0.98f, th.onSurface);
+        DrawCircleV(prevCenter, prevNextR, th.surfaceHigh);
+        drawM3CircleStateLayer(prevCenter, prevNextR, th.onSurface, prevBtnHover, prevBtnPress);
+        drawIconSkipPrev(prevCenter, 1.05f * ctrlScale, th.onSurface);
         if (prevBtnHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             const MoveResult res = playlist.prevSong();
             if (res == MoveResult::Moved) loadAndPlayCurrent(true);
@@ -1893,13 +1899,13 @@ int main(int argc, char* argv[]) {
             else setStatus("Danh sách đang rỗng!", true);
         }
 
-        const Vector2 nextCenter = {centerX + 64.0f, ctrlCenterY};
-        const bool nextBtnHover = allowBgInput && CheckCollisionPointCircle(mousePos, nextCenter, 21.0f);
+        const Vector2 nextCenter = {centerX + prevNextOffset, ctrlCenterY};
+        const bool nextBtnHover = allowBgInput && CheckCollisionPointCircle(mousePos, nextCenter, prevNextR);
         const bool nextBtnPress = nextBtnHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (nextBtnHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        DrawCircleV(nextCenter, 21.0f, th.surfaceHigh);
-        drawM3CircleStateLayer(nextCenter, 21.0f, th.onSurface, nextBtnHover, nextBtnPress);
-        drawIconSkipNext(nextCenter, 0.98f, th.onSurface);
+        DrawCircleV(nextCenter, prevNextR, th.surfaceHigh);
+        drawM3CircleStateLayer(nextCenter, prevNextR, th.onSurface, nextBtnHover, nextBtnPress);
+        drawIconSkipNext(nextCenter, 1.05f * ctrlScale, th.onSurface);
         if (nextBtnHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             const MoveResult res = playlist.nextSong();
             if (res == MoveResult::Moved) loadAndPlayCurrent(true);
@@ -1907,13 +1913,13 @@ int main(int argc, char* argv[]) {
             else setStatus("Danh sách đang rỗng!", true);
         }
 
-        const Vector2 randCenter = {centerX - 116.0f, ctrlCenterY};
-        const bool randHover = allowBgInput && CheckCollisionPointCircle(mousePos, randCenter, 19.0f);
+        const Vector2 randCenter = {centerX - sideOffset, ctrlCenterY};
+        const bool randHover = allowBgInput && CheckCollisionPointCircle(mousePos, randCenter, sideR);
         const bool randPress = randHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (randHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        if (shufOn) DrawCircleV(randCenter, 19.0f, th.secondaryContainer);
-        drawM3CircleStateLayer(randCenter, 19.0f, shufOn ? th.onSecondaryContainer : th.onSurface, randHover, randPress);
-        drawIconShuffle(randCenter, 1.0f, shufOn ? th.onSecondaryContainer : th.onSurfaceVariant);
+        if (shufOn) DrawCircleV(randCenter, sideR, th.secondaryContainer);
+        drawM3CircleStateLayer(randCenter, sideR, shufOn ? th.onSecondaryContainer : th.onSurface, randHover, randPress);
+        drawIconShuffle(randCenter, 0.92f * ctrlScale, shufOn ? th.onSecondaryContainer : th.onSurfaceVariant);
         if (randHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             playlist.toggleShuffle();
             setStatus(playlist.getShuffle()
@@ -1921,34 +1927,39 @@ int main(int argc, char* argv[]) {
                           : "Đã TẮT chế độ Ngẫu nhiên (tuần tự).");
         }
 
-        const Vector2 repCenter = {centerX + 116.0f, ctrlCenterY};
-        const bool repHover = allowBgInput && CheckCollisionPointCircle(mousePos, repCenter, 19.0f);
+        const Vector2 repCenter = {centerX + sideOffset, ctrlCenterY};
+        const bool repHover = allowBgInput && CheckCollisionPointCircle(mousePos, repCenter, sideR);
         const bool repPress = repHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (repHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        if (repOn) DrawCircleV(repCenter, 19.0f, th.secondaryContainer);
-        drawM3CircleStateLayer(repCenter, 19.0f, repOn ? th.onSecondaryContainer : th.onSurface, repHover, repPress);
-        drawIconRepeat(repCenter, 1.0f, repOn ? th.onSecondaryContainer : th.onSurfaceVariant);
+        if (repOn) DrawCircleV(repCenter, sideR, th.secondaryContainer);
+        drawM3CircleStateLayer(repCenter, sideR, repOn ? th.onSecondaryContainer : th.onSurface, repHover, repPress);
+        drawIconRepeat(repCenter, 0.92f * ctrlScale, repOn ? th.onSecondaryContainer : th.onSurfaceVariant);
         if (repHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             playlist.toggleRepeatAll();
             setStatus(playlist.getRepeatAll() ? "Đã BẬT chế độ Lặp vòng." : "Đã TẮT chế độ Lặp vòng.");
         }
-        curY += 70.0f;
+        curY += ctrlBodyH + ctrlToDockGap;
 
-        // Hàng 7: Thanh âm lượng căn giữa
-        const float volCenterY = curY + 12.0f;
-        const float volW = std::clamp(contentW * 0.42f, 140.0f, 220.0f);
+        // Hàng dưới cùng: pill "Tiếp theo" (bấm để phát ngay) và cụm điều chỉnh âm lượng
+        const float dockCenterY = curY + dockBodyH * 0.5f;
+        const float volW = std::clamp(contentW * 0.23f, 96.0f, 240.0f);
         const float shownVol = isMuted ? 0.0f : volume;
         const std::string volPctText = std::to_string(static_cast<int>(std::round(shownVol * 100.0f))) + "%";
-        const float pctReservedW = 46.0f;
-        const float volGroupW = 32.0f + volW + 12.0f + pctReservedW;
-        const float volGroupX = centerX - volGroupW * 0.5f;
+        const float pctReservedW = std::round(38.0f * pillScale);
+        const float volIconSpan = std::round(34.0f * pillScale);
+        const float volGapPct = std::round(10.0f * pillScale);
+        const float volGroupW = volIconSpan + volW + volGapPct + pctReservedW;
+        const float volGroupX = hasPlayerNextUp
+            ? (contentLeft + contentW - volGroupW)
+            : (centerX - volGroupW * 0.5f);
 
-        const Vector2 spkCenter = {volGroupX + 14.0f, volCenterY};
-        const bool spkHover = allowBgInput && CheckCollisionPointCircle(mousePos, spkCenter, 16.0f);
+        const float spkR = std::round(16.0f * pillScale);
+        const Vector2 spkCenter = {volGroupX + std::round(14.0f * pillScale), dockCenterY};
+        const bool spkHover = allowBgInput && CheckCollisionPointCircle(mousePos, spkCenter, spkR);
         const bool spkPress = spkHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (spkHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        drawM3CircleStateLayer(spkCenter, 16.0f, th.onSurface, spkHover, spkPress);
-        drawIconSpeaker(spkCenter, 0.95f, volume, isMuted, th.onSurfaceVariant, th.error);
+        drawM3CircleStateLayer(spkCenter, spkR, th.onSurface, spkHover, spkPress);
+        drawIconSpeaker(spkCenter, 0.95f * pillScale, volume, isMuted, th.onSurfaceVariant, th.error);
         if (spkHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             isMuted = !isMuted;
             if (isMuted) {
@@ -1960,8 +1971,9 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const Rectangle volBar = {volGroupX + 34.0f, volCenterY - 2.5f, volW, 5.0f};
-        const Rectangle volHit = {volBar.x, volBar.y - 10.0f, volBar.width, 24.0f};
+        const float volBarH = std::round(5.0f * pillScale);
+        const Rectangle volBar = {volGroupX + volIconSpan, dockCenterY - volBarH * 0.5f, volW, volBarH};
+        const Rectangle volHit = {volBar.x, volBar.y - 10.0f, volBar.width, volBarH + 20.0f};
         const bool volHover = allowBgInput && CheckCollisionPointRec(mousePos, volHit);
         if (volHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
         if (IsMouseButtonDown(MOUSE_LEFT_BUTTON) && volHover) {
@@ -1971,8 +1983,8 @@ int main(int argc, char* argv[]) {
         }
 
         const float volThumbX = volBar.x + volBar.width * shownVol;
-        const float volActW = std::max(0.0f, (volThumbX - 4.0f) - volBar.x);
-        const float volInactX = std::min(volBar.x + volBar.width, volThumbX + 4.0f);
+        const float volActW = std::max(0.0f, (volThumbX - 4.0f * pillScale) - volBar.x);
+        const float volInactX = std::min(volBar.x + volBar.width, volThumbX + 4.0f * pillScale);
         const float volInactW = std::max(0.0f, (volBar.x + volBar.width) - volInactX);
         if (volActW > 1.0f) {
             DrawRectangleRounded({volBar.x, volBar.y, volActW, volBar.height}, 0.5f, 4, th.primary);
@@ -1980,22 +1992,81 @@ int main(int argc, char* argv[]) {
         if (volInactW > 1.0f) {
             DrawRectangleRounded({volInactX, volBar.y, volInactW, volBar.height}, 0.5f, 4, th.surfaceHighest);
         }
-        const float volThumbH = volHover ? 16.0f : 13.0f;
-        DrawRectangleRounded({volThumbX - 2.0f, volCenterY - volThumbH * 0.5f, 4.0f, volThumbH}, 0.5f, 4, th.primary);
+        const float volThumbW = std::round(4.0f * pillScale);
+        const float volThumbH = volHover ? std::round(16.0f * pillScale) : std::round(13.0f * pillScale);
+        DrawRectangleRounded({volThumbX - volThumbW * 0.5f, dockCenterY - volThumbH * 0.5f, volThumbW, volThumbH}, 0.5f, 4, th.primary);
 
-        drawTextVN(fonts.smBold, volPctText,
-                   {volBar.x + volBar.width + 12.0f, volCenterY - kFontSm * 0.5f},
-                   kFontSm, th.onSurfaceVariant);
+        drawTextVN(pillBoldFont, volPctText,
+                   {volBar.x + volBar.width + volGapPct, dockCenterY - pillPx * 0.5f - 0.5f},
+                   pillPx, th.onSurfaceVariant);
 
-        const std::string shortcutTxt = fitTextUTF8(fonts.smReg,
-                                                    "Phím tắt: Space (Phát) • N/P (Tiếp/Trước) • R (Ngẫu nhiên) • L (Lặp) • T (Sáng/Tối)",
-                                                    kFontSm, playerPanel.width - 48.0f);
-        const float shortcutW = measureVN(fonts.smReg, shortcutTxt, kFontSm);
-        drawTextVN(fonts.smReg, shortcutTxt,
-                   {centerX - shortcutW * 0.5f, playerPanel.y + playerPanel.height - 26.0f},
-                   kFontSm, th.onSurfaceVariant);
+        if (hasPlayerNextUp) {
+            const float maxNextW = std::max(140.0f, (volGroupX - std::round(18.0f * pillScale)) - contentLeft);
+            const float leftIconArea  = std::round(34.0f * pillScale);
+            const float rightPlayArea = std::round(34.0f * pillScale);
+            const std::string prefixTxt = "Tiếp theo  •  ";
+            const float prefixW = measureVN(pillBoldFont, prefixTxt, pillPx);
 
-        // --- 6. M3 MENU THẢ XUỐNG CHO NÚT [THÊM NHẠC] (2 TÙY CHỌN GỌN GÀNG) ---
+            std::string artistPart = playerNextUp->artist.empty() ? "" : (" - " + playerNextUp->artist);
+            const float maxTextW = std::max(40.0f, maxNextW - leftIconArea - rightPlayArea);
+            const float availForSong = std::max(24.0f, maxTextW - prefixW);
+
+            std::string titleTxt = playerNextUp->title;
+            float titleW = measureVN(pillBoldFont, titleTxt, pillPx);
+            std::string fittedArtist;
+            float artistPartW = 0.0f;
+
+            if (titleW > availForSong) {
+                titleTxt = fitTextUTF8(pillBoldFont, titleTxt, pillPx, availForSong);
+                titleW = measureVN(pillBoldFont, titleTxt, pillPx);
+            } else if (!artistPart.empty() && availForSong - titleW > 36.0f) {
+                fittedArtist = fitTextUTF8(pillRegFont, artistPart, pillPx, availForSong - titleW);
+                artistPartW = measureVN(pillRegFont, fittedArtist, pillPx);
+            }
+
+            const float pillW = std::min(maxNextW, leftIconArea + prefixW + titleW + artistPartW + rightPlayArea);
+            const float pillH = dockBodyH;
+            const Rectangle nextPill = {contentLeft, dockCenterY - pillH * 0.5f, pillW, pillH};
+            const bool nextHover = allowBgInput && CheckCollisionPointRec(mousePos, nextPill);
+            const bool nextPress = nextHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+            if (nextHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+
+            const float nextRnd = cornerRoundness(nextPill, pillH * 0.5f);
+            DrawRectangleRounded(nextPill, nextRnd, 12, th.surfaceHigh);
+            drawM3StateLayer(nextPill, pillH * 0.5f, th.onSurface, nextHover, nextPress);
+            DrawRectangleRoundedLinesEx(nextPill, nextRnd, 12, 1.0f,
+                                        nextHover ? colorWithAlpha(th.primary, 150) : colorWithAlpha(th.outlineVariant, 120));
+
+            const Vector2 nextIcPos = {nextPill.x + std::round(18.0f * pillScale), nextPill.y + nextPill.height * 0.5f};
+            if (shufOn) {
+                drawIconShuffle(nextIcPos, 0.78f * pillScale, th.primary);
+            } else {
+                drawIconSkipNext(nextIcPos, 0.78f * pillScale, th.primary);
+            }
+
+            const float textY = nextPill.y + (nextPill.height - pillPx) * 0.5f - 0.5f;
+            float tx = nextPill.x + leftIconArea;
+            drawTextVN(pillBoldFont, prefixTxt, {tx, textY}, pillPx, th.primary);
+            tx += prefixW;
+            drawTextVN(pillBoldFont, titleTxt, {tx, textY}, pillPx, th.onSurface);
+            tx += titleW;
+            if (!fittedArtist.empty()) {
+                drawTextVN(pillRegFont, fittedArtist, {tx, textY}, pillPx, th.onSurfaceVariant);
+            }
+
+            const float miniR = std::round(10.5f * pillScale);
+            const Vector2 miniPlayCenter = {nextPill.x + nextPill.width - std::round(17.0f * pillScale), nextPill.y + nextPill.height * 0.5f};
+            DrawCircleV(miniPlayCenter, miniR, nextHover ? th.primary : th.surfaceHighest);
+            drawIconPlay(miniPlayCenter, 0.60f * pillScale, nextHover ? th.onPrimary : th.onSurfaceVariant);
+
+            if (nextHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                if (playlist.setCurrent(playerNextUp)) {
+                    loadAndPlayCurrent(true);
+                }
+            }
+        }
+
+        // Các lớp phủ vẽ cuối cùng để luôn nổi trên toàn bộ giao diện: menu [Thêm nhạc], snackbar và dialog phím tắt
         if (addMenuOpen) {
             const float menuRnd = cornerRoundness(addMenuRect, 12.0f);
             DrawRectangleRounded({addMenuRect.x, addMenuRect.y + 5.0f, addMenuRect.width, addMenuRect.height},
@@ -2056,14 +2127,13 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // --- 7. M3 SNACKBAR & CHÂN TRANG TỐI GIẢN ---
-        const float footerY = winH - footerH;
+        // Snackbar & dialog phím tắt
         if (snackbarTimer > 0.0f) {
             const float alphaFactor = std::min(1.0f, snackbarTimer * 1.6f);
             const std::string snackTxt = fitTextUTF8(fonts.bodyReg, statusMessage, kFontBody, std::min(660.0f, winW - 80.0f));
             const Vector2 snackSz = MeasureTextEx(fonts.bodyReg, snackTxt.c_str(), kFontBody, 0.0f);
             const float snackW = snackSz.x + 36.0f;
-            const Rectangle snackRect = {winW - pad - snackW, footerY - 48.0f, snackW, 40.0f};
+            const Rectangle snackRect = {winW - pad - snackW, winH - pad - 48.0f, snackW, 40.0f};
 
             Color sBg = statusIsError ? th.errorContainer : th.inverseSurface;
             Color sFg = statusIsError ? th.onErrorContainer : th.inverseOnSurface;
@@ -2080,19 +2150,139 @@ int main(int argc, char* argv[]) {
                        kFontBody, sFg);
         }
 
-        const std::string hint = "Left/Right Tua ±5s  •  M Tắt tiếng  •  Del Xóa bài  •  T Đổi Sáng/Tối";
-        const float hintW = measureVN(fonts.smReg, hint, kFontSm);
-        const bool showHint = (winW >= 1140.0f);
-        const float statusMaxW = showHint ? std::max(260.0f, winW - hintW - 88.0f) : (winW - 60.0f);
-        const float footerTextY = footerY + (footerH - kFontSm) * 0.5f;
+        if (shortcutsDialogOpen) {
+            DrawRectangle(0, 0, static_cast<int>(std::ceil(winW)), static_cast<int>(std::ceil(winH)),
+                          Color{0, 0, 0, static_cast<unsigned char>(isDarkTheme ? 155 : 95)});
 
-        DrawCircleV({pad + 6.0f, footerY + footerH * 0.5f}, 4.0f, statusIsError ? th.error : th.primary);
-        drawTextVN(fonts.smReg, fitTextUTF8(fonts.smReg, statusMessage, kFontSm, statusMaxW),
-                   {pad + 18.0f, footerTextY}, kFontSm, th.onSurfaceVariant);
-        if (showHint) {
-            drawTextVN(fonts.smReg, hint, {winW - pad - hintW, footerTextY}, kFontSm, th.onSurfaceVariant);
+            const float dlgW = std::min(640.0f, winW - 48.0f);
+            const float dlgH = 436.0f;
+            const Rectangle dlgRect = {
+                std::floor((winW - dlgW) * 0.5f + 0.5f),
+                std::floor((winH - dlgH) * 0.5f + 0.5f),
+                dlgW,
+                dlgH
+            };
+
+            if (anyMouseDismiss &&
+                !CheckCollisionPointRec(mousePos, dlgRect) &&
+                !CheckCollisionPointCircle(mousePos, helpCenter, 20.0f)) {
+                shortcutsDialogOpen = false;
+            } else {
+                const float dlgRnd = cornerRoundness(dlgRect, 28.0f);
+                DrawRectangleRounded({dlgRect.x, dlgRect.y + 8.0f, dlgRect.width, dlgRect.height}, dlgRnd, 18, th.shadow);
+                DrawRectangleRounded(dlgRect, dlgRnd, 18, th.surfaceHigh);
+                DrawRectangleRoundedLinesEx(dlgRect, dlgRnd, 18, 1.0f, th.outlineVariant);
+
+                drawTextVN(fonts.titleBold, "Phím tắt điều khiển", {dlgRect.x + 28.0f, dlgRect.y + 20.0f}, kFontTitle, th.onSurface);
+                drawTextVN(fonts.smReg,
+                           fitTextUTF8(fonts.smReg, "Nhấn F1 hoặc ? bất kỳ lúc nào để mở/đóng bảng này", kFontSm, dlgRect.width - 104.0f),
+                           {dlgRect.x + 28.0f, dlgRect.y + 50.0f}, kFontSm, th.onSurfaceVariant);
+
+                const Vector2 closeCenter = {dlgRect.x + dlgRect.width - 34.0f, dlgRect.y + 34.0f};
+                const bool closeHover = CheckCollisionPointCircle(mousePos, closeCenter, 18.0f);
+                const bool closePress = closeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+                if (closeHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+                drawM3CircleStateLayer(closeCenter, 18.0f, th.onSurface, closeHover, closePress);
+                DrawLineEx({closeCenter.x - 6.0f, closeCenter.y - 6.0f}, {closeCenter.x + 6.0f, closeCenter.y + 6.0f}, 1.9f, th.onSurfaceVariant);
+                DrawLineEx({closeCenter.x + 6.0f, closeCenter.y - 6.0f}, {closeCenter.x - 6.0f, closeCenter.y + 6.0f}, 1.9f, th.onSurfaceVariant);
+                if (closeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                    shortcutsDialogOpen = false;
+                }
+
+                DrawLine(static_cast<int>(dlgRect.x + 24.0f), static_cast<int>(dlgRect.y + 78.0f),
+                         static_cast<int>(dlgRect.x + dlgRect.width - 24.0f), static_cast<int>(dlgRect.y + 78.0f),
+                         th.outlineVariant);
+
+                struct ShortcutItem {
+                    const char* desc;
+                    const char* key1;
+                    const char* key2;
+                };
+                constexpr ShortcutItem kLeftShortcuts[] = {
+                    {"Phát / Tạm dừng", "Space", nullptr},
+                    {"Bài tiếp theo",    "N",     nullptr},
+                    {"Bài trước đó",     "P",     nullptr},
+                    {"Tua ±5 giây",      "Left",  "Right"},
+                    {"Ngẫu nhiên",       "R",     nullptr},
+                    {"Lặp vòng",         "L",     nullptr}
+                };
+                constexpr ShortcutItem kRightShortcuts[] = {
+                    {"Âm lượng ±5%",       "Up",  "Down"},
+                    {"Tắt / Bật tiếng",    "M",   nullptr},
+                    {"Xóa bài đang chọn",  "Del", nullptr},
+                    {"Giao diện Sáng/Tối", "T",   nullptr},
+                    {"Bảng phím tắt",      "F1",  "?"}
+                };
+
+                auto drawKeycap = [&](float rightX, float rowCenterY, const char* lbl) -> float {
+                    const Vector2 sz = MeasureTextEx(fonts.smBold, lbl, kFontSm, 0.0f);
+                    const float w = std::max(28.0f, sz.x + 16.0f);
+                    const float h = 26.0f;
+                    const Rectangle r = {rightX - w, rowCenterY - h * 0.5f, w, h};
+                    const float rnd = cornerRoundness(r, 7.0f);
+                    DrawRectangleRounded(r, rnd, 8, th.surfaceContainer);
+                    DrawRectangleRoundedLinesEx(r, rnd, 8, 1.0f, th.outlineVariant);
+                    drawTextVN(fonts.smBold, lbl,
+                               {r.x + (r.width - sz.x) * 0.5f, r.y + (r.height - sz.y) * 0.5f - 0.5f},
+                               kFontSm, th.onSurface);
+                    return r.x;
+                };
+
+                auto drawShortcutColumn = [&](float colX, float colW, const char* headerTitle,
+                                              const ShortcutItem* items, int itemCount) {
+                    drawTextVN(fonts.smBold, headerTitle, {colX, dlgRect.y + 92.0f}, kFontSm, th.primary);
+                    float rowY = dlgRect.y + 116.0f;
+                    for (int i = 0; i < itemCount; ++i) {
+                        const float rowCenterY = rowY + 18.0f;
+                        float cursorRight = colX + colW;
+                        if (items[i].key2 != nullptr) {
+                            cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key2);
+                            const float slashW = measureVN(fonts.smReg, " / ", kFontSm);
+                            drawTextVN(fonts.smReg, " / ",
+                                       {cursorRight - slashW, rowCenterY - kFontSm * 0.5f - 0.5f},
+                                       kFontSm, th.onSurfaceVariant);
+                            cursorRight -= slashW;
+                        }
+                        cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key1);
+
+                        const float descMaxW = std::max(60.0f, (cursorRight - 10.0f) - colX);
+                        drawTextVN(fonts.smReg,
+                                   fitTextUTF8(fonts.smReg, items[i].desc, kFontSm, descMaxW),
+                                   {colX, rowCenterY - kFontSm * 0.5f - 0.5f},
+                                   kFontSm, th.onSurface);
+
+                        if (i + 1 < itemCount) {
+                            DrawLine(static_cast<int>(colX), static_cast<int>(rowY + 39.0f),
+                                     static_cast<int>(colX + colW), static_cast<int>(rowY + 39.0f),
+                                     colorWithAlpha(th.outlineVariant, 95));
+                        }
+                        rowY += 42.0f;
+                    }
+                };
+
+                const float colGap = 32.0f;
+                const float colW = (dlgRect.width - 56.0f - colGap) * 0.5f;
+                const float leftColX = dlgRect.x + 28.0f;
+                const float rightColX = leftColX + colW + colGap;
+
+                drawShortcutColumn(leftColX, colW, "PHÁT NHẠC",
+                                   kLeftShortcuts, static_cast<int>(sizeof(kLeftShortcuts) / sizeof(kLeftShortcuts[0])));
+                drawShortcutColumn(rightColX, colW, "ÂM THANH & TIỆN ÍCH",
+                                   kRightShortcuts, static_cast<int>(sizeof(kRightShortcuts) / sizeof(kRightShortcuts[0])));
+
+                drawTextVN(fonts.smReg, "Nhấn Esc để đóng",
+                           {dlgRect.x + 28.0f, dlgRect.y + dlgRect.height - 40.0f},
+                           kFontSm, th.onSurfaceVariant);
+
+                const Rectangle closeBtnRect = {dlgRect.x + dlgRect.width - 28.0f - 96.0f, dlgRect.y + dlgRect.height - 52.0f, 96.0f, 36.0f};
+                if (drawM3PillButton(fonts.bodyBold, closeBtnRect, "Đóng", kFontBody,
+                                     th.primaryContainer, th.onPrimaryContainer, M3Icon::None, desiredCursor, true)) {
+                    shortcutsDialogOpen = false;
+                }
+            }
         }
 
+        // Giải phóng toàn bộ audio stream, texture, font trước khi thoát chương trình
         EndDrawing();
 
         if (desiredCursor != activeCursor) {
@@ -2107,6 +2297,9 @@ int main(int argc, char* argv[]) {
     unloadFontSafe(fonts.bodyReg);
     unloadFontSafe(fonts.bodyBold);
     unloadFontSafe(fonts.titleBold);
+    unloadFontSafe(fonts.heroReg);
+    unloadFontSafe(fonts.heroMed);
+    unloadFontSafe(fonts.heroBold);
     CloseAudioDevice();
     CloseWindow();
 

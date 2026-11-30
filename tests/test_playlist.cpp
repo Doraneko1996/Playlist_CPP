@@ -1,8 +1,4 @@
-// ============================================================================
-// FILE: test_playlist.cpp
-// MỤC ĐÍCH: Kiểm thử toàn diện mọi trường hợp biên của Danh sách liên kết đôi vòng
-//           (`Playlist`) trước khi chấm điểm hoặc bảo vệ đồ án.
-// ============================================================================
+// Unit tests cho danh sách liên kết đôi vòng (Playlist) và bộ đọc metadata
 
 #include "AudioMetadata.h"
 #include "Playlist.h"
@@ -16,8 +12,7 @@
 
 static int gPassedChecks = 0;
 
-// Macro CHECK luôn được thực thi ở cả Debug lẫn Release (không bị `NDEBUG` tắt
-// như `assert()` của `<cassert>`).
+// luôn chạy ở cả Debug lẫn Release, không bị NDEBUG tắt như assert()
 #define CHECK(cond)                                                                           \
     do {                                                                                      \
         if (!(cond)) {                                                                        \
@@ -27,11 +22,7 @@ static int gPassedChecks = 0;
         ++gPassedChecks;                                                                      \
     } while (false)
 
-// Hàm kiểm tra tính toàn vẹn của cấu trúc vòng đôi tại mọi thời điểm:
-// - Nếu rỗng: `head == nullptr`, `current == nullptr`, `size == 0`.
-// - Nếu không rỗng: đếm số bước đi theo `next` và đi ngược theo `prev` phải
-//   khớp đúng `size`, đối xứng hoàn hảo (`node->next->prev == node`),
-//   và `current` bắt buộc phải nằm trong vòng.
+// kiểm tra bất biến vòng đôi: đối xứng next/prev và khớp size theo cả 2 chiều
 static void assertCircularIntegrity(const Playlist& pl) {
     const int n = pl.getSize();
     SongNode* head = pl.getHead();
@@ -76,6 +67,7 @@ static void assertCircularIntegrity(const Playlist& pl) {
     CHECK(backwardCount == n);
 }
 
+// Kiểm tra hành vi an toàn khi playlist rỗng (không crash, trả về Empty/false/-1 đúng quy ước)
 static void testEmptyBehavior() {
     Playlist pl;
     assertCircularIntegrity(pl);
@@ -89,6 +81,7 @@ static void testEmptyBehavior() {
     CHECK(pl.getNodeAt(0) == nullptr);
 }
 
+// Kiểm tra thêm bài đầu tiên tự khép vòng và nối nhiều bài vào đuôi danh sách
 static void testAddAndSingleNode() {
     Playlist pl;
     SongNode* s1 = pl.addSong("Bai 1", "a.wav");
@@ -115,6 +108,7 @@ static void testAddAndSingleNode() {
     assertCircularIntegrity(pl);
 }
 
+// Kiểm tra chuyển bài tiến/lùi ở cả hai trạng thái bật và tắt lặp vòng
 static void testNextPrevAndRepeatModes() {
     Playlist pl;
     SongNode* s1 = pl.addSong("Bai 1", "1.wav");
@@ -143,6 +137,7 @@ static void testNextPrevAndRepeatModes() {
     assertCircularIntegrity(pl);
 }
 
+// Kiểm tra các trường hợp biên khi xóa node (1 bài, head, giữa, cuối, pointer ngoài) và callback giải phóng audio
 static void testDeleteEdgeCasesAndCallback() {
     Playlist pl;
     int callbackCalls = 0;
@@ -203,6 +198,7 @@ static void testDeleteEdgeCasesAndCallback() {
     assertCircularIntegrity(pl);
 }
 
+// Kiểm tra playRandom() luôn nhảy sang bài khác current khi có từ 2 bài trở lên, kèm clear() tái sử dụng
 static void testRandomAlwaysChangesWhenMultiple() {
     Playlist pl;
     pl.addSong("1", "1.wav");
@@ -222,6 +218,7 @@ static void testRandomAlwaysChangesWhenMultiple() {
     assertCircularIntegrity(pl);
 }
 
+// Kiểm tra chế độ Shuffle với 1 bài và nhiều bài, cùng việc tắt Shuffle quay lại tuần tự
 static void testShuffleMode() {
     Playlist pl;
     CHECK(!pl.getShuffle());
@@ -264,6 +261,7 @@ static void testShuffleMode() {
     assertCircularIntegrity(pl);
 }
 
+// Kiểm tra con trỏ upcoming luôn dự báo khớp với bài phát tiếp theo khi bật/tắt Shuffle, Repeat hoặc xóa bài
 static void testUpcomingTracking() {
     Playlist pl;
     CHECK(pl.getUpcoming() == nullptr);
@@ -337,6 +335,7 @@ static void testUpcomingTracking() {
     (void)s3;
 }
 
+// Kiểm tra bộ đọc metadata ID3v2/MP3 và tách ảnh bìa nhúng trên file không tồn tại lẫn file mẫu thật
 static void testAudioMetadataReader() {
     // 1. Đường dẫn không tồn tại -> trả rỗng an toàn, không crash
     const AudioMetadata missing = readAudioMetadata("khong_ton_tai_xyz_123.mp3");
