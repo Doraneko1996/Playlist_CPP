@@ -49,14 +49,16 @@ add_executable(PlaylistApp
     src/FileDialog.h
     src/AudioMetadata.cpp
     src/AudioMetadata.h
+    src/WindowChrome.cpp
+    src/WindowChrome.h
 )
 
 target_include_directories(PlaylistApp PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(PlaylistApp PRIVATE raylib)
 
-# Liên kết thêm các thư viện hệ thống Win32 cho âm thanh và hộp thoại chọn file/thư mục (COM)
+# Liên kết thêm các thư viện hệ thống Win32 cho âm thanh, hộp thoại (COM) và DWM custom title bar
 if (WIN32)
-    target_link_libraries(PlaylistApp PRIVATE winmm comdlg32 ole32 shell32 uuid)
+    target_link_libraries(PlaylistApp PRIVATE winmm comdlg32 ole32 shell32 uuid dwmapi)
 endif()
 
 if (MSVC)

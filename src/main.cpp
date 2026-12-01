@@ -5,6 +5,7 @@
 #include "FileDialog.h"
 #include "Playlist.h"
 #include "SongNode.h"
+#include "WindowChrome.h"
 
 #include "raylib.h"
 
@@ -483,6 +484,10 @@ void drawTextVN(const Font& font, const std::string& text, Vector2 pos, float fo
     DrawTextEx(font, text.c_str(), snapped, fontSize, 0.0f, color);
 }
 
+constexpr int kCoverTexSize = 512;
+constexpr float kCoverTexCornerRad = 56.0f;
+constexpr float kCoverArtRoundness = (2.0f * kCoverTexCornerRad) / static_cast<float>(kCoverTexSize);
+
 // Tách ảnh bìa nhúng từ thẻ ID3, cắt vuông ở giữa rồi resize 512x512 và bo góc mượt bằng alpha mask
 Texture2D loadRoundedCoverTexture(const std::string& utf8FilePath) {
     std::unique_ptr<unsigned char[]> imgData;
@@ -506,13 +511,13 @@ Texture2D loadRoundedCoverTexture(const std::string& utf8FilePath) {
         static_cast<float>(side)
     };
     ImageCrop(&img, cropRect);
-    ImageResize(&img, 512, 512);
+    ImageResize(&img, kCoverTexSize, kCoverTexSize);
     ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 
     // Tính khoảng cách từ tâm bo tròn ở 4 góc ảnh 512x512 để làm mượt viền alpha trong dải 1.5px
     Color* pixels = static_cast<Color*>(img.data);
-    constexpr int kSize = 512;
-    constexpr float kRad = 56.0f;
+    constexpr int kSize = kCoverTexSize;
+    constexpr float kRad = kCoverTexCornerRad;
     for (int y = 0; y < kSize; ++y) {
         for (int x = 0; x < kSize; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -758,6 +763,26 @@ bool drawM3PillButton(const Font& font,
     return clicked;
 }
 
+void drawIconWinMin(Vector2 c, Color col) {
+    DrawLineEx({c.x - 5.5f, c.y}, {c.x + 5.5f, c.y}, 1.5f, col);
+}
+
+void drawIconWinMax(Vector2 c, bool maximized, Color col) {
+    if (!maximized) {
+        DrawRectangleLinesEx({c.x - 5.0f, c.y - 5.0f, 10.0f, 10.0f}, 1.4f, col);
+        return;
+    }
+    // Biểu tượng khôi phục cửa sổ gồm 2 ô vuông chồng lệch nhau
+    DrawRectangleLinesEx({c.x - 5.0f, c.y - 3.0f, 8.0f, 8.0f}, 1.4f, col);
+    DrawLineEx({c.x - 2.5f, c.y - 5.0f}, {c.x + 5.0f, c.y - 5.0f}, 1.4f, col);
+    DrawLineEx({c.x + 5.0f, c.y - 5.0f}, {c.x + 5.0f, c.y + 2.5f}, 1.4f, col);
+}
+
+void drawIconWinClose(Vector2 c, Color col) {
+    DrawLineEx({c.x - 4.8f, c.y - 4.8f}, {c.x + 4.8f, c.y + 4.8f}, 1.6f, col);
+    DrawLineEx({c.x + 4.8f, c.y - 4.8f}, {c.x - 4.8f, c.y + 4.8f}, 1.6f, col);
+}
+
 } // namespace
 
 // --- Main ---
@@ -768,8 +793,9 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | FLAG_MSAA_4X_HINT);
-    InitWindow(kInitWinWidth, kInitWinHeight, "Playlist Studio — Material Design 3 (C++ & Raylib 5.5)");
+    SetConfigFlags(FLAG_WINDOW_UNDECORATED | FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | FLAG_MSAA_4X_HINT);
+    InitWindow(kInitWinWidth, kInitWinHeight, "Playlist Studio");
+    installCustomWindowChrome(GetWindowHandle(), true);
     // Tắt phím Esc thoát ứng dụng mặc định để dành Esc cho việc đóng menu và dialog phím tắt
     SetExitKey(KEY_NULL);
     const float dpiScale = std::max(1.0f, std::min(3.0f, GetWindowScaleDPI().x));
@@ -1168,6 +1194,7 @@ int main(int argc, char* argv[]) {
                 setStatus(playlist.getRepeatAll() ? "Đã BẬT Lặp toàn bộ danh sách." : "Đã TẮT Lặp toàn bộ danh sách.");
             } else if (IsKeyPressed(KEY_T)) {
                 isDarkTheme = !isDarkTheme;
+                updateWindowChromeTheme(GetWindowHandle(), isDarkTheme);
                 setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
             } else if (IsKeyPressed(KEY_M)) {
                 isMuted = !isMuted;
@@ -1212,8 +1239,8 @@ int main(int argc, char* argv[]) {
         // Bố cục 2 cột co giãn theo kích thước cửa sổ
         const float pad = 24.0f;
         const float gap = 16.0f;
-        const float topBarH = 72.0f;
-        const float bodyTop = topBarH + 8.0f;
+        const float topBarH = 64.0f;
+        const float bodyTop = topBarH + 6.0f;
         const float bodyH = std::max(360.0f, winH - bodyTop - pad);
 
         const float leftW = std::clamp(winW * 0.34f, 360.0f, 600.0f);
@@ -1246,36 +1273,34 @@ int main(int argc, char* argv[]) {
         BeginDrawing();
         ClearBackground(th.surface);
 
-        // Thanh tiêu đề trên cùng: logo, nút mở bảng phím tắt (?) và nút chuyển giao diện Sáng/Tối
-        const Rectangle brandBox = {pad, 15.0f, 40.0f, 40.0f};
+        // Thanh tiêu đề tích hợp: logo, tên ứng dụng, nút (?), Sáng/Tối và cụm Thu nhỏ / Phóng to / Đóng
+        const float barCenterY = topBarH * 0.5f;
+        const Rectangle brandBox = {pad, 13.0f, 38.0f, 38.0f};
         DrawRectangleRounded(brandBox, cornerRoundness(brandBox, 12.0f), 12, th.primaryContainer);
-        drawIconMusicNote({brandBox.x + 19.0f, brandBox.y + 20.0f}, 1.0f, th.onPrimaryContainer);
+        drawIconMusicNote({brandBox.x + 18.0f, brandBox.y + 19.0f}, 0.96f, th.onPrimaryContainer);
 
-        drawTextVN(fonts.titleBold, "Playlist Studio", {pad + 52.0f, brandBox.y + (brandBox.height - kFontTitle) * 0.5f}, kFontTitle, th.onSurface);
+        drawTextVN(fonts.titleBold, "Playlist Studio", {pad + 50.0f, brandBox.y + (brandBox.height - kFontTitle) * 0.5f}, kFontTitle, th.onSurface);
 
-        // Nút Sáng/Tối & nút (?)
-        const Vector2 themeCenter = {winW - pad - 20.0f, 35.0f};
-        const bool themeHover = allowBgInput && CheckCollisionPointCircle(mousePos, themeCenter, 20.0f);
-        const bool themePress = themeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
-        if (themeHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        DrawCircleV(themeCenter, 20.0f, th.surfaceHigh);
-        drawM3CircleStateLayer(themeCenter, 20.0f, th.onSurface, themeHover, themePress);
-        if (isDarkTheme) {
-            drawIconSun(themeCenter, 1.0f, th.onSurface);
-        } else {
-            drawIconMoon(themeCenter, 1.0f, th.onSurface, th.surfaceHigh);
-        }
-        if (themeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-            isDarkTheme = !isDarkTheme;
-            setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
-        }
+        // Cụm nút cửa sổ góc phải (Đóng / Phóng to / Thu nhỏ)
+        const Rectangle closeRect = {winW - 10.0f - 44.0f, barCenterY - 18.0f, 44.0f, 36.0f};
+        const Rectangle maxRect   = {closeRect.x - 4.0f - 42.0f, barCenterY - 18.0f, 42.0f, 36.0f};
+        const Rectangle minRect   = {maxRect.x - 4.0f - 42.0f, barCenterY - 18.0f, 42.0f, 36.0f};
 
-        const Vector2 helpCenter = {themeCenter.x - 50.0f, 35.0f};
-        const bool helpHover = !addMenuOpen && CheckCollisionPointCircle(mousePos, helpCenter, 20.0f);
+        DrawLineEx({minRect.x - 10.0f, barCenterY - 10.0f}, {minRect.x - 10.0f, barCenterY + 10.0f},
+                   1.0f, colorWithAlpha(th.outlineVariant, 160));
+
+        const Vector2 themeCenter = {minRect.x - 41.0f, barCenterY};
+        const Vector2 helpCenter  = {themeCenter.x - 46.0f, barCenterY};
+
+        // Cập nhật ranh giới vùng kéo thanh tiêu đề cho Win32 WM_NCHITTEST
+        updateWindowChromeLayout(topBarH, helpCenter.x - 24.0f, allowBgInput);
+
+        // Nút (?) mở bảng phím tắt
+        const bool helpHover = !addMenuOpen && CheckCollisionPointCircle(mousePos, helpCenter, 19.0f);
         const bool helpPress = helpHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
         if (helpHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-        DrawCircleV(helpCenter, 20.0f, shortcutsDialogOpen ? th.primaryContainer : th.surfaceHigh);
-        drawM3CircleStateLayer(helpCenter, 20.0f,
+        DrawCircleV(helpCenter, 19.0f, shortcutsDialogOpen ? th.primaryContainer : th.surfaceHigh);
+        drawM3CircleStateLayer(helpCenter, 19.0f,
                                shortcutsDialogOpen ? th.onPrimaryContainer : th.onSurface,
                                helpHover, helpPress);
         {
@@ -1288,6 +1313,58 @@ int main(int argc, char* argv[]) {
         if (helpHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
             shortcutsDialogOpen = !shortcutsDialogOpen;
             if (shortcutsDialogOpen) addMenuOpen = false;
+        }
+
+        // Nút chuyển giao diện Sáng / Tối
+        const bool themeHover = allowBgInput && CheckCollisionPointCircle(mousePos, themeCenter, 19.0f);
+        const bool themePress = themeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+        if (themeHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+        DrawCircleV(themeCenter, 19.0f, th.surfaceHigh);
+        drawM3CircleStateLayer(themeCenter, 19.0f, th.onSurface, themeHover, themePress);
+        if (isDarkTheme) {
+            drawIconSun(themeCenter, 0.96f, th.onSurface);
+        } else {
+            drawIconMoon(themeCenter, 0.96f, th.onSurface, th.surfaceHigh);
+        }
+        if (themeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+            isDarkTheme = !isDarkTheme;
+            updateWindowChromeTheme(GetWindowHandle(), isDarkTheme);
+            setStatus(isDarkTheme ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng");
+        }
+
+        // 3 nút điều khiển cửa sổ: Thu nhỏ, Phóng to / Khôi phục, Đóng
+        {
+            const bool minHover = CheckCollisionPointRec(mousePos, minRect);
+            const bool minPress = minHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+            if (minHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+            drawM3StateLayer(minRect, 10.0f, th.onSurface, minHover, minPress);
+            drawIconWinMin({minRect.x + minRect.width * 0.5f, minRect.y + minRect.height * 0.5f}, th.onSurface);
+            if (minHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                minimizeCustomWindow(GetWindowHandle());
+            }
+
+            const bool maxHover = CheckCollisionPointRec(mousePos, maxRect);
+            const bool maxPress = maxHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+            if (maxHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+            drawM3StateLayer(maxRect, 10.0f, th.onSurface, maxHover, maxPress);
+            drawIconWinMax({maxRect.x + maxRect.width * 0.5f, maxRect.y + maxRect.height * 0.5f},
+                           isCustomWindowMaximized(GetWindowHandle()), th.onSurface);
+            if (maxHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                toggleMaximizeCustomWindow(GetWindowHandle());
+            }
+
+            const bool closeHover = CheckCollisionPointRec(mousePos, closeRect);
+            const bool closePress = closeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+            if (closeHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
+            if (closeHover) {
+                const Color closeBg = closePress ? Color{185, 36, 42, 255} : Color{212, 46, 52, 255};
+                DrawRectangleRounded(closeRect, cornerRoundness(closeRect, 10.0f), 8, closeBg);
+            }
+            drawIconWinClose({closeRect.x + closeRect.width * 0.5f, closeRect.y + closeRect.height * 0.5f},
+                             closeHover ? WHITE : th.onSurface);
+            if (closeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+                closeCustomWindow(GetWindowHandle());
+            }
         }
 
         const bool repOn = playlist.getRepeatAll();
@@ -1619,8 +1696,9 @@ int main(int argc, char* argv[]) {
         // Hero 2 cột: ảnh bìa + metadata & sóng nhạc
         const float heroGapX = std::clamp(contentW * 0.045f, 24.0f, 48.0f);
         const Rectangle artBox = {contentLeft, curY, artSize, artSize};
-        const float artRnd = cornerRoundness(artBox, std::round(28.0f * ctrlScale));
-        DrawRectangleRounded({artBox.x, artBox.y + 4.0f, artBox.width, artBox.height}, artRnd, 16, th.shadow);
+        // Dùng đúng tỷ lệ roundness của alpha mask trong loadRoundedCoverTexture để viền và bóng luôn khớp 100% ở mọi kích thước cửa sổ
+        const float artRnd = kCoverArtRoundness;
+        DrawRectangleRounded({artBox.x, artBox.y + 4.0f, artBox.width, artBox.height}, artRnd, 24, th.shadow);
 
         if (curSong != nullptr && hasCurrentCover && currentCoverTex.id != 0) {
             const Rectangle srcRect = {
@@ -1629,9 +1707,9 @@ int main(int argc, char* argv[]) {
                 static_cast<float>(currentCoverTex.height)
             };
             DrawTexturePro(currentCoverTex, srcRect, artBox, {0.0f, 0.0f}, 0.0f, WHITE);
-            DrawRectangleRoundedLinesEx(artBox, artRnd, 16, 1.5f, colorWithAlpha(th.outlineVariant, 150));
+            DrawRectangleRoundedLinesEx(artBox, artRnd, 24, 1.5f, colorWithAlpha(th.outlineVariant, 150));
         } else {
-            DrawRectangleRounded(artBox, artRnd, 16, curSong ? th.primaryContainer : th.surfaceHigh);
+            DrawRectangleRounded(artBox, artRnd, 24, curSong ? th.primaryContainer : th.surfaceHigh);
 
             const Vector2 discCenter = {artBox.x + artBox.width * 0.5f, artBox.y + artBox.height * 0.5f};
             const float discR = artSize * 0.37f;
@@ -2163,122 +2241,105 @@ int main(int argc, char* argv[]) {
                 dlgH
             };
 
-            if (anyMouseDismiss &&
-                !CheckCollisionPointRec(mousePos, dlgRect) &&
-                !CheckCollisionPointCircle(mousePos, helpCenter, 20.0f)) {
-                shortcutsDialogOpen = false;
-            } else {
-                const float dlgRnd = cornerRoundness(dlgRect, 28.0f);
-                DrawRectangleRounded({dlgRect.x, dlgRect.y + 8.0f, dlgRect.width, dlgRect.height}, dlgRnd, 18, th.shadow);
-                DrawRectangleRounded(dlgRect, dlgRnd, 18, th.surfaceHigh);
-                DrawRectangleRoundedLinesEx(dlgRect, dlgRnd, 18, 1.0f, th.outlineVariant);
+            const float dlgRnd = cornerRoundness(dlgRect, 28.0f);
+            DrawRectangleRounded({dlgRect.x, dlgRect.y + 8.0f, dlgRect.width, dlgRect.height}, dlgRnd, 18, th.shadow);
+            DrawRectangleRounded(dlgRect, dlgRnd, 18, th.surfaceHigh);
+            DrawRectangleRoundedLinesEx(dlgRect, dlgRnd, 18, 1.0f, th.outlineVariant);
 
-                drawTextVN(fonts.titleBold, "Phím tắt điều khiển", {dlgRect.x + 28.0f, dlgRect.y + 20.0f}, kFontTitle, th.onSurface);
-                drawTextVN(fonts.smReg,
-                           fitTextUTF8(fonts.smReg, "Nhấn F1 hoặc ? bất kỳ lúc nào để mở/đóng bảng này", kFontSm, dlgRect.width - 104.0f),
-                           {dlgRect.x + 28.0f, dlgRect.y + 50.0f}, kFontSm, th.onSurfaceVariant);
+            drawTextVN(fonts.titleBold, "Phím tắt điều khiển", {dlgRect.x + 28.0f, dlgRect.y + 20.0f}, kFontTitle, th.onSurface);
+            drawTextVN(fonts.smReg,
+                       fitTextUTF8(fonts.smReg, "Nhấn F1 hoặc ? bất kỳ lúc nào để mở/đóng bảng này", kFontSm, dlgRect.width - 56.0f),
+                       {dlgRect.x + 28.0f, dlgRect.y + 50.0f}, kFontSm, th.onSurfaceVariant);
 
-                const Vector2 closeCenter = {dlgRect.x + dlgRect.width - 34.0f, dlgRect.y + 34.0f};
-                const bool closeHover = CheckCollisionPointCircle(mousePos, closeCenter, 18.0f);
-                const bool closePress = closeHover && IsMouseButtonDown(MOUSE_LEFT_BUTTON);
-                if (closeHover) desiredCursor = MOUSE_CURSOR_POINTING_HAND;
-                drawM3CircleStateLayer(closeCenter, 18.0f, th.onSurface, closeHover, closePress);
-                DrawLineEx({closeCenter.x - 6.0f, closeCenter.y - 6.0f}, {closeCenter.x + 6.0f, closeCenter.y + 6.0f}, 1.9f, th.onSurfaceVariant);
-                DrawLineEx({closeCenter.x + 6.0f, closeCenter.y - 6.0f}, {closeCenter.x - 6.0f, closeCenter.y + 6.0f}, 1.9f, th.onSurfaceVariant);
-                if (closeHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
-                    shortcutsDialogOpen = false;
-                }
+            DrawLine(static_cast<int>(dlgRect.x + 24.0f), static_cast<int>(dlgRect.y + 78.0f),
+                     static_cast<int>(dlgRect.x + dlgRect.width - 24.0f), static_cast<int>(dlgRect.y + 78.0f),
+                     th.outlineVariant);
 
-                DrawLine(static_cast<int>(dlgRect.x + 24.0f), static_cast<int>(dlgRect.y + 78.0f),
-                         static_cast<int>(dlgRect.x + dlgRect.width - 24.0f), static_cast<int>(dlgRect.y + 78.0f),
-                         th.outlineVariant);
+            struct ShortcutItem {
+                const char* desc;
+                const char* key1;
+                const char* key2;
+            };
+            constexpr ShortcutItem kLeftShortcuts[] = {
+                {"Phát / Tạm dừng", "Space", nullptr},
+                {"Bài tiếp theo",    "N",     nullptr},
+                {"Bài trước đó",     "P",     nullptr},
+                {"Tua ±5 giây",      "Left",  "Right"},
+                {"Ngẫu nhiên",       "R",     nullptr},
+                {"Lặp vòng",         "L",     nullptr}
+            };
+            constexpr ShortcutItem kRightShortcuts[] = {
+                {"Âm lượng ±5%",       "Up",  "Down"},
+                {"Tắt / Bật tiếng",    "M",   nullptr},
+                {"Xóa bài đang chọn",  "Del", nullptr},
+                {"Giao diện Sáng/Tối", "T",   nullptr},
+                {"Bảng phím tắt",      "F1",  "?"}
+            };
 
-                struct ShortcutItem {
-                    const char* desc;
-                    const char* key1;
-                    const char* key2;
-                };
-                constexpr ShortcutItem kLeftShortcuts[] = {
-                    {"Phát / Tạm dừng", "Space", nullptr},
-                    {"Bài tiếp theo",    "N",     nullptr},
-                    {"Bài trước đó",     "P",     nullptr},
-                    {"Tua ±5 giây",      "Left",  "Right"},
-                    {"Ngẫu nhiên",       "R",     nullptr},
-                    {"Lặp vòng",         "L",     nullptr}
-                };
-                constexpr ShortcutItem kRightShortcuts[] = {
-                    {"Âm lượng ±5%",       "Up",  "Down"},
-                    {"Tắt / Bật tiếng",    "M",   nullptr},
-                    {"Xóa bài đang chọn",  "Del", nullptr},
-                    {"Giao diện Sáng/Tối", "T",   nullptr},
-                    {"Bảng phím tắt",      "F1",  "?"}
-                };
+            auto drawKeycap = [&](float rightX, float rowCenterY, const char* lbl) -> float {
+                const Vector2 sz = MeasureTextEx(fonts.smBold, lbl, kFontSm, 0.0f);
+                const float w = std::max(28.0f, sz.x + 16.0f);
+                const float h = 26.0f;
+                const Rectangle r = {rightX - w, rowCenterY - h * 0.5f, w, h};
+                const float rnd = cornerRoundness(r, 7.0f);
+                DrawRectangleRounded(r, rnd, 8, th.surfaceContainer);
+                DrawRectangleRoundedLinesEx(r, rnd, 8, 1.0f, th.outlineVariant);
+                drawTextVN(fonts.smBold, lbl,
+                           {r.x + (r.width - sz.x) * 0.5f, r.y + (r.height - sz.y) * 0.5f - 0.5f},
+                           kFontSm, th.onSurface);
+                return r.x;
+            };
 
-                auto drawKeycap = [&](float rightX, float rowCenterY, const char* lbl) -> float {
-                    const Vector2 sz = MeasureTextEx(fonts.smBold, lbl, kFontSm, 0.0f);
-                    const float w = std::max(28.0f, sz.x + 16.0f);
-                    const float h = 26.0f;
-                    const Rectangle r = {rightX - w, rowCenterY - h * 0.5f, w, h};
-                    const float rnd = cornerRoundness(r, 7.0f);
-                    DrawRectangleRounded(r, rnd, 8, th.surfaceContainer);
-                    DrawRectangleRoundedLinesEx(r, rnd, 8, 1.0f, th.outlineVariant);
-                    drawTextVN(fonts.smBold, lbl,
-                               {r.x + (r.width - sz.x) * 0.5f, r.y + (r.height - sz.y) * 0.5f - 0.5f},
-                               kFontSm, th.onSurface);
-                    return r.x;
-                };
-
-                auto drawShortcutColumn = [&](float colX, float colW, const char* headerTitle,
-                                              const ShortcutItem* items, int itemCount) {
-                    drawTextVN(fonts.smBold, headerTitle, {colX, dlgRect.y + 92.0f}, kFontSm, th.primary);
-                    float rowY = dlgRect.y + 116.0f;
-                    for (int i = 0; i < itemCount; ++i) {
-                        const float rowCenterY = rowY + 18.0f;
-                        float cursorRight = colX + colW;
-                        if (items[i].key2 != nullptr) {
-                            cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key2);
-                            const float slashW = measureVN(fonts.smReg, " / ", kFontSm);
-                            drawTextVN(fonts.smReg, " / ",
-                                       {cursorRight - slashW, rowCenterY - kFontSm * 0.5f - 0.5f},
-                                       kFontSm, th.onSurfaceVariant);
-                            cursorRight -= slashW;
-                        }
-                        cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key1);
-
-                        const float descMaxW = std::max(60.0f, (cursorRight - 10.0f) - colX);
-                        drawTextVN(fonts.smReg,
-                                   fitTextUTF8(fonts.smReg, items[i].desc, kFontSm, descMaxW),
-                                   {colX, rowCenterY - kFontSm * 0.5f - 0.5f},
-                                   kFontSm, th.onSurface);
-
-                        if (i + 1 < itemCount) {
-                            DrawLine(static_cast<int>(colX), static_cast<int>(rowY + 39.0f),
-                                     static_cast<int>(colX + colW), static_cast<int>(rowY + 39.0f),
-                                     colorWithAlpha(th.outlineVariant, 95));
-                        }
-                        rowY += 42.0f;
+            auto drawShortcutColumn = [&](float colX, float colW, const char* headerTitle,
+                                          const ShortcutItem* items, int itemCount) {
+                drawTextVN(fonts.smBold, headerTitle, {colX, dlgRect.y + 92.0f}, kFontSm, th.primary);
+                float rowY = dlgRect.y + 116.0f;
+                for (int i = 0; i < itemCount; ++i) {
+                    const float rowCenterY = rowY + 18.0f;
+                    float cursorRight = colX + colW;
+                    if (items[i].key2 != nullptr) {
+                        cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key2);
+                        const float slashW = measureVN(fonts.smReg, " / ", kFontSm);
+                        drawTextVN(fonts.smReg, " / ",
+                                   {cursorRight - slashW, rowCenterY - kFontSm * 0.5f - 0.5f},
+                                   kFontSm, th.onSurfaceVariant);
+                        cursorRight -= slashW;
                     }
-                };
+                    cursorRight = drawKeycap(cursorRight, rowCenterY, items[i].key1);
 
-                const float colGap = 32.0f;
-                const float colW = (dlgRect.width - 56.0f - colGap) * 0.5f;
-                const float leftColX = dlgRect.x + 28.0f;
-                const float rightColX = leftColX + colW + colGap;
+                    const float descMaxW = std::max(60.0f, (cursorRight - 10.0f) - colX);
+                    drawTextVN(fonts.smReg,
+                               fitTextUTF8(fonts.smReg, items[i].desc, kFontSm, descMaxW),
+                               {colX, rowCenterY - kFontSm * 0.5f - 0.5f},
+                               kFontSm, th.onSurface);
 
-                drawShortcutColumn(leftColX, colW, "PHÁT NHẠC",
-                                   kLeftShortcuts, static_cast<int>(sizeof(kLeftShortcuts) / sizeof(kLeftShortcuts[0])));
-                drawShortcutColumn(rightColX, colW, "ÂM THANH & TIỆN ÍCH",
-                                   kRightShortcuts, static_cast<int>(sizeof(kRightShortcuts) / sizeof(kRightShortcuts[0])));
-
-                drawTextVN(fonts.smReg, "Nhấn Esc để đóng",
-                           {dlgRect.x + 28.0f, dlgRect.y + dlgRect.height - 40.0f},
-                           kFontSm, th.onSurfaceVariant);
-
-                const Rectangle closeBtnRect = {dlgRect.x + dlgRect.width - 28.0f - 96.0f, dlgRect.y + dlgRect.height - 52.0f, 96.0f, 36.0f};
-                if (drawM3PillButton(fonts.bodyBold, closeBtnRect, "Đóng", kFontBody,
-                                     th.primaryContainer, th.onPrimaryContainer, M3Icon::None, desiredCursor, true)) {
-                    shortcutsDialogOpen = false;
+                    if (i + 1 < itemCount) {
+                        DrawLine(static_cast<int>(colX), static_cast<int>(rowY + 39.0f),
+                                 static_cast<int>(colX + colW), static_cast<int>(rowY + 39.0f),
+                                 colorWithAlpha(th.outlineVariant, 95));
+                    }
+                    rowY += 42.0f;
                 }
+            };
+
+            const float colGap = 32.0f;
+            const float colW = (dlgRect.width - 56.0f - colGap) * 0.5f;
+            const float leftColX = dlgRect.x + 28.0f;
+            const float rightColX = leftColX + colW + colGap;
+
+            drawShortcutColumn(leftColX, colW, "PHÁT NHẠC",
+                               kLeftShortcuts, static_cast<int>(sizeof(kLeftShortcuts) / sizeof(kLeftShortcuts[0])));
+            drawShortcutColumn(rightColX, colW, "ÂM THANH & TIỆN ÍCH",
+                               kRightShortcuts, static_cast<int>(sizeof(kRightShortcuts) / sizeof(kRightShortcuts[0])));
+
+            drawTextVN(fonts.smReg, "Nhấn Esc để đóng",
+                       {dlgRect.x + 28.0f, dlgRect.y + dlgRect.height - 40.0f},
+                       kFontSm, th.onSurfaceVariant);
+
+            const Rectangle closeBtnRect = {dlgRect.x + dlgRect.width - 28.0f - 96.0f, dlgRect.y + dlgRect.height - 52.0f, 96.0f, 36.0f};
+            if (drawM3PillButton(fonts.bodyBold, closeBtnRect, "Đóng", kFontBody,
+                                 th.primaryContainer, th.onPrimaryContainer, M3Icon::None, desiredCursor, true)) {
+                shortcutsDialogOpen = false;
             }
         }
 
