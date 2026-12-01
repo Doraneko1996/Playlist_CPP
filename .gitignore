@@ -1,6 +1,8 @@
 # Build outputs
 build/
 build-ninja/
+build-standalone/
+dist/
 out/
 cmake-build-*/
 

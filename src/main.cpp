@@ -3,6 +3,7 @@
 // liên kết đôi vòng dùng con trỏ SongNode*).
 
 #include "AudioMetadata.h"
+#include "EmbeddedAssets.h"
 #include "FileDialog.h"
 #include "Playlist.h"
 #include "SongNode.h"
@@ -272,6 +273,12 @@ void ensureSampleMusicFiles(const fs::path &musicDir) {
   std::error_code ec;
   fs::create_directories(musicDir, ec);
 
+  if (hasEmbeddedAssets()) {
+    if (extractEmbeddedMusicFiles(musicDir) > 0) {
+      return;
+    }
+  }
+
   for (fs::directory_iterator it(musicDir, ec);
        !ec && it != fs::directory_iterator(); it.increment(ec)) {
     std::error_code fileEc;
@@ -439,7 +446,8 @@ fs::path resolveAssetsDir() {
 
 // Nạp font tiếng Việt theo đúng kích thước điểm ảnh thực (nhân dpiScale) để chữ
 // sắc nét trên màn hình HiDPI
-Font loadExactVietnameseFont(const fs::path &primaryPath,
+Font loadExactVietnameseFont(EmbeddedFontId embeddedId,
+                             const fs::path &primaryPath,
                              const fs::path &fallbackPath, int logicalPx,
                              float dpiScale) {
   int codepoints[800];
@@ -460,18 +468,26 @@ Font loadExactVietnameseFont(const fs::path &primaryPath,
       codepoints[count++] = cp;
   }
 
-  std::error_code ec;
-  fs::path chosen = primaryPath;
-  if (!fs::exists(chosen, ec)) {
-    chosen = fallbackPath;
-  }
-
   const int rasterPx = std::max(
       10,
       static_cast<int>(std::round(static_cast<float>(logicalPx) * dpiScale)));
   Font font{};
-  if (fs::exists(chosen, ec)) {
-    font = LoadFontEx(pathToUtf8(chosen).c_str(), rasterPx, codepoints, count);
+
+  const EmbeddedBlob embedded = getEmbeddedFontData(embeddedId);
+  if (embedded.data != nullptr && embedded.size > 0) {
+    font = LoadFontFromMemory(".ttf", embedded.data, embedded.size, rasterPx,
+                              codepoints, count);
+  }
+
+  if (font.texture.id == 0) {
+    std::error_code ec;
+    fs::path chosen = primaryPath;
+    if (!fs::exists(chosen, ec)) {
+      chosen = fallbackPath;
+    }
+    if (fs::exists(chosen, ec)) {
+      font = LoadFontEx(pathToUtf8(chosen).c_str(), rasterPx, codepoints, count);
+    }
   }
 
   if (font.texture.id == 0) {
@@ -1086,7 +1102,9 @@ int main(int argc, char *argv[]) {
 
   const fs::path assetsDir = resolveAssetsDir();
   const fs::path fontsDir = assetsDir / "fonts";
-  const fs::path musicDir = assetsDir / "music";
+  const fs::path musicDir = hasEmbeddedAssets()
+                                ? getStandaloneMusicCacheDir()
+                                : (assetsDir / "music");
   ensureSampleMusicFiles(musicDir);
 
   const fs::path fontRegPath = fontsDir / "Roboto-Regular.ttf";
@@ -1095,21 +1113,29 @@ int main(int argc, char *argv[]) {
 
   UiFonts fonts;
   fonts.smReg = loadExactVietnameseFont(
-      fontRegPath, "C:/Windows/Fonts/segoeui.ttf", kFontSmPx, dpiScale);
+      EmbeddedFontId::Regular, fontRegPath, "C:/Windows/Fonts/segoeui.ttf",
+      kFontSmPx, dpiScale);
   fonts.smBold = loadExactVietnameseFont(
-      fontMedPath, "C:/Windows/Fonts/segoeuib.ttf", kFontSmPx, dpiScale);
+      EmbeddedFontId::Medium, fontMedPath, "C:/Windows/Fonts/segoeuib.ttf",
+      kFontSmPx, dpiScale);
   fonts.bodyReg = loadExactVietnameseFont(
-      fontRegPath, "C:/Windows/Fonts/segoeui.ttf", kFontBodyPx, dpiScale);
+      EmbeddedFontId::Regular, fontRegPath, "C:/Windows/Fonts/segoeui.ttf",
+      kFontBodyPx, dpiScale);
   fonts.bodyBold = loadExactVietnameseFont(
-      fontMedPath, "C:/Windows/Fonts/segoeuib.ttf", kFontBodyPx, dpiScale);
+      EmbeddedFontId::Medium, fontMedPath, "C:/Windows/Fonts/segoeuib.ttf",
+      kFontBodyPx, dpiScale);
   fonts.titleBold = loadExactVietnameseFont(
-      fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf", kFontTitlePx, dpiScale);
+      EmbeddedFontId::Bold, fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf",
+      kFontTitlePx, dpiScale);
   fonts.heroReg = loadExactVietnameseFont(
-      fontRegPath, "C:/Windows/Fonts/segoeui.ttf", 24, dpiScale);
+      EmbeddedFontId::Regular, fontRegPath, "C:/Windows/Fonts/segoeui.ttf", 24,
+      dpiScale);
   fonts.heroMed = loadExactVietnameseFont(
-      fontMedPath, "C:/Windows/Fonts/segoeuib.ttf", 24, dpiScale);
+      EmbeddedFontId::Medium, fontMedPath, "C:/Windows/Fonts/segoeuib.ttf", 24,
+      dpiScale);
   fonts.heroBold = loadExactVietnameseFont(
-      fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf", 42, dpiScale);
+      EmbeddedFontId::Bold, fontBoldPath, "C:/Windows/Fonts/segoeuib.ttf", 42,
+      dpiScale);
 
   Playlist playlist;
 

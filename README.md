@@ -11,6 +11,7 @@ Playlist_CPP/
 ├── CMakeLists.txt           # Tự động tải & biên dịch tĩnh Raylib 5.5 (bật JPEG cover), đồng bộ assets
 ├── CMakePresets.json        # Cấu hình sẵn preset vs2022-x64 và ninja-debug (compile_commands.json)
 ├── build_and_run.bat        # Script 1-click biên dịch Release, chạy Unit Test và mở ứng dụng
+├── package_exe.bat          # Script 1-click đóng gói thành 1 file dist/PlaylistStudio.exe duy nhất (nhúng font + 6 MP3)
 ├── README.md                # Tài liệu hướng dẫn sử dụng, build & ôn tập bảo vệ đồ án
 ├── SLIDE_AI_GUIDE.md        # Tài liệu đặc tả & Master Prompt cho AI tạo slide thuyết trình (14 slide)
 ├── assets/
@@ -26,6 +27,8 @@ Playlist_CPP/
 │   ├── FileDialog.cpp       # Triển khai Win32 GetOpenFileNameW & COM IFileOpenDialog (UTF-16 -> UTF-8)
 │   ├── WindowChrome.h       # Khai báo thanh tiêu đề tùy biến Win32 DWM
 │   ├── WindowChrome.cpp     # Custom frameless title bar (WM_NCCALCSIZE, WM_NCHITTEST, bo góc Win 11, Aero Snap)
+│   ├── EmbeddedAssets.h     # Khai báo truy xuất font & nhạc nhúng cho bản standalone
+│   ├── EmbeddedAssets.cpp   # Đọc Win32 RCDATA và giải nén 6 bài .mp3 vào %LOCALAPPDATA%\PlaylistStudio\music
 │   └── main.cpp             # GUI Material Design 3, Audio Engine, Real-time FFT Visualizer, phím tắt & kéo thả
 └── tests/
     └── test_playlist.cpp    # Bộ Unit Test độc lập (8 nhóm kiểm thử, 6.115 phép kiểm tra CHECK)
@@ -74,6 +77,13 @@ Mở PowerShell hoặc Command Prompt tại thư mục dự án và chạy:
 # 4. Mở ứng dụng GUI
 .\build\Release\PlaylistApp.exe
 ```
+
+### Cách 3: Đóng gói thành 1 file `.exe` duy nhất (Standalone — không cần thư mục `assets/`)
+Chạy script đóng gói 1-click:
+```bat
+.\package_exe.bat
+```
+Script sẽ bật `-DPLAYLIST_STANDALONE_EXE=ON`, nhúng toàn bộ 3 font Roboto + 6 bài `.mp3` vào Win32 `RCDATA`, liên kết tĩnh MSVC Runtime (`/MT`), ẩn cửa sổ console và xuất ra **1 file duy nhất**: `dist\PlaylistStudio.exe`. File này có thể copy sang máy Windows 10/11 (64-bit) khác chạy trực tiếp mà không cần cài thêm thư viện nào.
 
 ### Nếu mang mã nguồn sang một máy Windows mới hoàn toàn
 Nếu máy khác chưa có compiler hoặc CMake, mở PowerShell và cài nhanh bằng `winget`:
