@@ -18,7 +18,7 @@ Hãy đóng vai chuyên gia thiết kế bài thuyết trình kỹ thuật cho �
 Dựa CHÍNH XÁC vào tài liệu đặc tả dưới đây, hãy tạo bộ slide thuyết trình tỷ lệ 16:9 gồm 14 slide chính (thời lượng trình bày 10–15 phút) và phần phụ lục Q&A (nếu hỗ trợ slide dự phòng).
 
 YÊU CẦU BẮT BUỘC:
-1. KHÔNG BỊA ĐẶT (Zero Hallucination): Chỉ sử dụng đúng số liệu, tên file, tên lớp/hàm, cấu trúc dữ liệu, độ phức tạp Big-O và tính năng được ghi trong tài liệu này. Không tự thêm tính năng như FLAC/OGG, FFT audio, cơ sở dữ liệu SQL, hoặc STL vector/list cho playlist.
+1. KHÔNG BỊA ĐẶT (Zero Hallucination): Chỉ sử dụng đúng số liệu, tên file, tên lớp/hàm, cấu trúc dữ liệu, độ phức tạp Big-O và tính năng được ghi trong tài liệu này. Không tự thêm tính năng như FLAC/OGG, cơ sở dữ liệu SQL, thư viện ngoài (TagLib/FFTW), hoặc STL vector/list cho playlist.
 2. THIẾT KẾ MATERIAL DESIGN 3 DARK MODE (mặc định):
    - Nền chính: #111412 | Thẻ (Card/Surface Container): #1D201E / #272B29
    - Màu nhấn (Accent Mint-Emerald): #86D6B6 | Container nhấn: #164F3F
@@ -84,7 +84,7 @@ Toàn bộ bảng màu và phong cách thị giác được trích trực tiếp
 - **Thư viện hệ thống Windows liên kết:** `winmm`, `comdlg32`, `ole32`, `shell32`, `uuid`, `dwmapi`
 - **Định dạng âm thanh hỗ trợ:** `.mp3` và `.wav`
 
-### Quy mô mã nguồn thực tế (~4.488 dòng C++17 trên 11 tệp)
+### Quy mô mã nguồn thực tế (~5.489 dòng C++17 trên 11 tệp)
 | Tệp nguồn | Số dòng | Vai trò kiến trúc |
 |---|---:|---|
 | `src/SongNode.h` | 32 | Định nghĩa `struct SongNode` (thông tin bài hát, metadata kỹ thuật, 2 con trỏ `next`, `prev`) |
@@ -96,14 +96,14 @@ Toàn bộ bảng màu và phong cách thị giác được trích trực tiếp
 | `src/FileDialog.cpp` | 156 | Triển khai Win32 `GetOpenFileNameW` (chọn nhiều file) và COM `IFileOpenDialog` (`FOS_PICKFOLDERS`), chuyển UTF-16 sang UTF-8 |
 | `src/WindowChrome.h` | 15 | Giao diện tùy biến thanh tiêu đề cửa sổ |
 | `src/WindowChrome.cpp` | 242 | Custom frameless title bar Win32 DWM (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `WM_NCACTIVATE`, bo góc Windows 11, Aero Snap) |
-| `src/main.cpp` | 2.368 | Giao diện Material Design 3 Dark/Light, Audio Engine Raylib, icon vector tự vẽ, bộ tổng hợp 3 file WAV mẫu, xử lý phím tắt & kéo thả |
+| `src/main.cpp` | 3.369 | Giao diện M3 Dark/Light, Audio Engine, **Real-time Radix-2 FFT Visualizer** (`AttachAudioMixedProcessor`), Hero thông tin bài hát, toast giữa cạnh trên, xác nhận xóa inline (`[Xóa?]`/`(×)`), phím tắt & kéo thả |
 | `tests/test_playlist.cpp` | 397 | Bộ Unit Test độc lập `PlaylistTests` (8 nhóm kiểm thử, **6.115 phép kiểm tra `CHECK` đạt 100%**) |
 
 ### Quy tắc Chống Bịa Đặt (AI MUST NOT Claim)
 Khi tạo nội dung slide, AI **tuyệt đối KHÔNG được viết sai các điểm sau**:
 1. **KHÔNG** nói dự án dùng `std::vector`, `std::list` hay `std::deque` để lưu danh sách phát — toàn bộ danh sách bài hát dùng **con trỏ thuần `SongNode*`** tự cấp phát/giải phóng (`new` / `delete`). *(Thậm chí hàm quét thư mục `addFolderTracks` trong `main.cpp` cũng nạp thẳng từng file vào `Playlist`, không dùng `std::vector` trung gian).*
 2. **KHÔNG** nói dự án dùng thư viện ngoài để đọc tag nhạc (như TagLib, FFmpeg, minimp3) — `AudioMetadata.cpp` là **zero-dependency**, tự đọc byte bằng `std::ifstream`.
-3. **KHÔNG** nói thanh sóng nhạc (36 cột phía dưới metadata) phân tích phổ FFT thời gian thực từ sóng âm — trong `main.cpp`, sóng nhạc là hiệu ứng sóng sin/cos mô phỏng mượt theo trạng thái `isPlaying`.
+3. **KHÔNG** nói sóng nhạc 36 cột dùng thư viện FFT ngoài (như FFTW, KissFFT) hay là hiệu ứng giả lập — sóng nhạc hiện tại là **phân tích phổ FFT thời gian thực tự viết (zero-dependency)** dùng thuật toán **Cooley–Tukey Radix-2 FFT 1024 mẫu** + cửa sổ Hann, lấy mẫu PCM trực tiếp từ luồng trộn của Raylib qua `AttachAudioMixedProcessor`.
 4. **KHÔNG** bịa thêm định dạng nhạc như `.flac`, `.ogg`, `.aac`, `.m4a` — ứng dụng chỉ hỗ trợ `.mp3` và `.wav`.
 5. **KHÔNG** khẳng định ứng dụng hỗ trợ đa nền tảng hoàn chỉnh cho File Dialog & Custom Window Chrome — hai module `FileDialog.cpp` và `WindowChrome.cpp` tối ưu cho Windows (`_WIN32`), có nhánh `#else` fallback stub trên hệ điều hành khác.
 
@@ -147,13 +147,13 @@ Khi tạo nội dung slide, AI **tuyệt đối KHÔNG được viết sai các 
 - **Nội dung trên slide:**
   - **4 thẻ số liệu nổi bật:**
     1. `0` STL Container cho Playlist — 100% con trỏ thuần `SongNode*`
-    2. `11` Tệp / `~4.488` dòng C++17 — Tách module rõ ràng
-    3. `Zero-Dependency` Metadata — Tự phân tích ID3v1/v2, WAV & ảnh bìa
+    2. `11` Tệp / `5.489` dòng C++17 — Tách module rõ ràng
+    3. `Zero-Dependency` Audio & Tag — Tự parse ID3v1/v2 + **Real-time FFT 1024 mẫu**
     4. `8` Nhóm Test / `6.115` Kiểm tra — Đạt 100% trên `PlaylistTests`
   - **Khung hình ảnh:**
-    - `[Chèn ảnh chụp màn hình: Giao diện chính Dark Mode đang phát file MP3 có ảnh bìa]`
+    - `[Chèn ảnh chụp màn hình: Giao diện chính Dark Mode đang phát file MP3 có ảnh bìa & sóng FFT]`
     - `[Chèn ảnh chụp màn hình: Giao diện Light Mode]`
-- **Speaker Notes:** *"Đây là tổng quan ứng dụng Playlist Studio. Toàn bộ ~4.488 dòng C++17 được chia module sạch sẽ, không dùng vector hay list để chứa nhạc, tự phân tích nhị phân tag ID3 và ảnh bìa album, hỗ trợ chuyển đổi Dark/Light Mode theo chuẩn Material Design 3 và vượt qua toàn bộ 6.115 phép kiểm tra đơn vị."*
+- **Speaker Notes:** *"Đây là tổng quan ứng dụng Playlist Studio. Toàn bộ 5.489 dòng C++17 được chia module sạch sẽ, không dùng vector hay list để chứa nhạc, tự phân tích nhị phân tag ID3 và ảnh bìa album, tích hợp sóng nhạc FFT thời gian thực theo âm thanh thật, hỗ trợ chuyển đổi Dark/Light Mode theo chuẩn Material Design 3 và vượt qua toàn bộ 6.115 phép kiểm tra đơn vị."*
 
 ---
 
@@ -290,21 +290,21 @@ Khi tạo nội dung slide, AI **tuyệt đối KHÔNG được viết sai các 
 
 ---
 
-### Slide 11: Điểm nhấn Kỹ thuật 2 — Giao diện Material Design 3 & Win32 DWM Native
-- **Mục tiêu:** Trình bày trải nghiệm người dùng hiện đại và kỹ thuật đồ họa/Win32 đằng sau `main.cpp` & `WindowChrome.cpp`.
-- **Bố cục:** 3 nhóm tính năng (Visual UI, Tích hợp Windows, Tiện ích Audio/UX) + Khung ảnh chụp Dialog Phím tắt (`F1`).
+### Slide 11: Điểm nhấn Kỹ thuật 2 — Giao diện M3, Real-time FFT & Win32 DWM Native
+- **Mục tiêu:** Trình bày trải nghiệm người dùng hiện đại, kỹ thuật xử lý tín hiệu FFT thời gian thực và Win32 DWM trong `main.cpp` & `WindowChrome.cpp`.
+- **Bố cục:** 3 nhóm tính năng (Visual UI & UX, Real-time FFT Visualizer, Tích hợp Windows) + Khung ảnh chụp Hero thông tin bài hát / Toast / Xác nhận xóa inline.
 - **Nội dung trên slide:**
-  - **Giao diện Material Design 3 (Raylib 5.5):**
-    - Chuyển đổi tức thì **Dark / Light Mode** (`T`), hỗ trợ **HiDPI** (`1x–3x`), font **Roboto** nạp sẵn khối Unicode tiếng Việt (`0x1E00..0x1EFF`).
-    - Toàn bộ icon (Play/Pause, Shuffle, Repeat, Loa, Thùng rác, Thư mục...) vẽ bằng hình học vector Raylib; nút FAB biến hình mượt tròn $\leftrightarrow$ squircle; đĩa vinyl quay khi thiếu ảnh bìa; sóng nhạc 36 cột mô phỏng.
-  - **Tích hợp Windows Native (`WindowChrome.cpp`, `FileDialog.cpp`):**
-    - Thanh tiêu đề không viền DWM Windows 11 (`WM_NCCALCSIZE`, `WM_NCHITTEST`), bo góc tự nhiên, hỗ trợ kéo giãn 4 cạnh/4 góc & Aero Snap.
-    - Chọn nhiều file (`GetOpenFileNameW`), chọn thư mục kiểu mới (`IFileOpenDialog`), và kéo thả trực tiếp file/thư mục từ Explorer.
-  - **Tiện ích sẵn sàng chạy ngay:**
-    - Tự tổng hợp **3 giai điệu WAV PCM 16-bit mono 44.1 kHz** bằng sóng sin + hòa âm khi thư mục nhạc trống.
-    - Thanh tua có tooltip thời gian, điều chỉnh âm lượng/Mute, **11 nhóm phím tắt** kèm hộp thoại tra cứu (`F1` / `?`).
-  - `[Chèn ảnh chụp màn hình: Bảng phím tắt F1 hoặc Menu Thêm nhạc]`
-- **Speaker Notes:** *"Về phần giao diện, ứng dụng áp dụng hệ thống màu Material Design 3 với tỷ lệ DPI tự động, toàn bộ icon đều được vẽ bằng vector toán học của Raylib nên sắc nét ở mọi độ phóng đại. Phía dưới là lớp Win32 DWM giúp loại bỏ thanh tiêu đề trắng mặc định của Windows nhưng vẫn giữ được Aero Snap và bo góc Windows 11. Ngoài ra, lần chạy đầu tiên app còn tự tổng hợp 3 file WAV bằng sóng sin để người dùng nghe thử ngay."*
+  - **Giao diện Material Design 3 & UX chăm chút (`main.cpp`):**
+    - Chuyển đổi **Dark / Light Mode** (`T`), hỗ trợ **HiDPI** (`1x–3x`), font **Roboto** tiếng Việt, toàn bộ icon tự vẽ bằng vector Raylib, nút FAB biến hình tròn $\leftrightarrow$ squircle.
+    - **Hero thông tin bài hát:** chip thể loại, tiêu đề cỡ lớn, nghệ sĩ màu Mint, album kèm icon đĩa mini, thanh thông số Hi-Fi 2 tông màu (`MP3` + `128 kbps • 44.1 kHz • Stereo`).
+    - **Toast thông báo nổi** giữa cạnh trên (icon ngữ cảnh + thanh đếm ngược) & **xác nhận xóa inline** (`[Xóa?]` + `(×)` ngay trên dòng bài hát).
+  - **Sóng nhạc Real-time FFT (Zero-Dependency):**
+    - Bắt mẫu PCM stereo từ luồng trộn Raylib 5.5 (`AttachAudioMixedProcessor`), đồng bộ an toàn đa luồng bằng `std::mutex` + ring buffer `1024` mẫu.
+    - Áp dụng **Hann Window** + **Cooley–Tukey Radix-2 FFT**, ánh xạ **logarit** 36 dải tần (Bass – Mid – Treble) với phản ứng *attack/decay* mượt mà.
+  - **Tích hợp Windows Native & Tiện ích:**
+    - Thanh tiêu đề không viền Win32 DWM (`WM_NCCALCSIZE`, `WM_NCHITTEST`), bo góc Win 11, Aero Snap; hộp thoại COM `IFileOpenDialog`, kéo thả, 11 nhóm phím tắt (`F1`/`?`), tự tạo 3 bài `.wav` mẫu nếu thư mục trống.
+  - `[Chèn ảnh chụp màn hình: Khu vực Hero thông tin bài hát + sóng FFT, toast giữa cạnh trên hoặc nút xác nhận Xóa?]`
+- **Speaker Notes:** *"Về phần giao diện và trải nghiệm, ứng dụng áp dụng hệ thống màu Material Design 3 với Hero thông tin bài hát trực quan, toast thông báo giữa cạnh trên và nút xác nhận xóa inline ngay trên từng dòng. Đặc biệt, thanh sóng nhạc không phải hiệu ứng giả lập mà lấy mẫu PCM thật từ Raylib qua AttachAudioMixedProcessor, chạy biến đổi Cooley–Tukey Radix-2 FFT 1024 mẫu chia dải tần logarit theo tai nghe. Phía dưới là lớp Win32 DWM giữ nguyên Aero Snap và bo góc Windows 11."*
 
 ---
 
@@ -333,10 +333,10 @@ Khi tạo nội dung slide, AI **tuyệt đối KHÔNG được viết sai các 
 - **Bố cục:** Timeline 6 bước ngang hoặc dọc rõ ràng.
 - **Nội dung trên slide:**
   1. **Chạy `PlaylistTests.exe` (15s):** Xác nhận 8/8 nhóm — 6.115 kiểm tra đạt 100%.
-  2. **Khởi động `PlaylistApp.exe` (20s):** Hiển thị 3 bài WAV mẫu tự tạo hoặc danh sách MP3 có sẵn, bấm `Space` phát nhạc & tua thử trên thanh tiến trình.
-  3. **Thêm nhạc & Đọc Metadata (30s):** Kéo thả file/thư mục `.mp3` từ Explorer (hoặc bấm `Thêm nhạc`) $\rightarrow$ trình diễn ảnh bìa bo góc, Nghệ sĩ/Album/Bitrate/Sample Rate hiển thị tức thì.
+  2. **Khởi động `PlaylistApp.exe` (20s):** Bấm `Space` phát nhạc, quan sát ảnh bìa, thông tin Hero, toast thông báo giữa cạnh trên và sóng nhạc **FFT thời gian thực** nhảy theo nhịp bass/vocal (thử `M` Mute để thấy sóng hạ xuống).
+  3. **Thêm nhạc & Đọc Metadata (30s):** Kéo thả file/thư mục `.mp3` từ Explorer (hoặc bấm `Thêm nhạc`) $\rightarrow$ trình diễn ảnh bìa bo góc, chip thể loại, Nghệ sĩ màu Mint và thanh thông số Hi-Fi 2 tông màu hiển thị tức thì.
   4. **Kiểm chứng Vòng Đôi & Shuffle (30s):** Bật/tắt `Lặp vòng` (`L`), bấm `Next`/`Prev` qua ranh giới đầu–cuối; bật `Ngẫu nhiên` (`R`) và quan sát pill `"Tiếp theo"` khớp với bài sẽ phát.
-  5. **Xử lý trường hợp biên Xóa bài đang phát (25s):** Bấm `Del` hoặc icon thùng rác ngay trên bài đang phát $\rightarrow$ audio dừng sạch không crash, tự chuyển sẵn sang bài kế tiếp.
+  5. **Xử lý trường hợp biên Xóa bài đang phát (25s):** Bấm icon thùng rác (hoặc `Del`) để hiện nút xác nhận inline **`[Xóa?]`** + **`(×)`**, xác nhận xóa ngay trên bài đang phát $\rightarrow$ audio dừng sạch không crash, tự chuyển sẵn sang bài kế tiếp.
   6. **UI & Phím tắt (15s):** Chuyển Sáng/Tối (`T`), kéo giãn cửa sổ Windows 11, nhấn `F1` mở bảng phím tắt.
 - **Speaker Notes:** *"Sau đây nhóm/em xin phép demo trực tiếp các tính năng cốt lõi theo 6 bước trên màn hình..."* *(Thực hiện tuần tự từng bước, vừa thao tác vừa chỉ vào pill "Tiếp theo" và trạng thái bài đang phát).*
 
@@ -348,15 +348,14 @@ Khi tạo nội dung slide, AI **tuyệt đối KHÔNG được viết sai các 
 - **Nội dung trên slide:**
   - **Kết quả đạt được:**
     - Làm chủ và cài đặt hoàn chỉnh **Circular Doubly Linked List** bằng con trỏ thuần C++17, không rò rỉ bộ nhớ, vượt qua 6.115 kiểm tra.
-    - Hoàn thiện ứng dụng desktop có giá trị sử dụng thực tế (GUI Material Design 3, phát âm thanh thật, đọc ID3/ảnh bìa zero-dependency, Win32 DWM).
+    - Hoàn thiện ứng dụng desktop có giá trị sử dụng thực tế (GUI Material Design 3, phát âm thanh thật, đọc ID3/ảnh bìa & **FFT thời gian thực zero-dependency**, Win32 DWM).
   - **Hạn chế hiện tại (Trung thực kỹ thuật):**
     - Chưa lưu/nạp danh sách phát ra tệp ngoài (`.m3u` / JSON) sau khi tắt app.
-    - Sóng nhạc 36 cột hiện dùng hiệu ứng mô phỏng theo trạng thái phát, chưa phân tích FFT thời gian thực từ buffer PCM.
-    - Mới hỗ trợ `.mp3`, `.wav` và tối ưu hộp thoại/khung cửa sổ cho Windows.
+    - Mới hỗ trợ định dạng `.mp3`, `.wav` và tối ưu hộp thoại/khung cửa sổ cho Windows.
   - **Hướng phát triển:**
-    - Lưu lịch sử/playlist ra tệp, bổ sung tìm kiếm/sắp xếp bài hát, thêm bộ giải mã `.flac`/`.ogg`, và nâng cấp visualizer FFT thực từ luồng âm thanh.
+    - Lưu lịch sử/playlist ra tệp (`.m3u` / JSON), bổ sung tìm kiếm/sắp xếp bài hát, và thêm bộ giải mã `.flac` / `.ogg`.
   - **Kết thúc:** **Cảm ơn Thầy/Cô và các bạn đã lắng nghe — Xin mời đặt câu hỏi (Q&A)!**
-- **Speaker Notes:** *"Tóm lại, đồ án đã hoàn thành trọn vẹn mục tiêu kết hợp giữa thuật toán danh sách liên kết đôi vòng bằng con trỏ thuần và một ứng dụng desktop hoàn chỉnh. Nhóm/em cũng nhìn nhận thẳng thắn các điểm có thể mở rộng thêm như lưu file playlist, bổ sung FFT thực và hỗ trợ thêm định dạng nhạc. Em xin cảm ơn thầy/cô và sẵn sàng trả lời các câu hỏi."*
+- **Speaker Notes:** *"Tóm lại, đồ án đã hoàn thành trọn vẹn mục tiêu kết hợp giữa thuật toán danh sách liên kết đôi vòng bằng con trỏ thuần và một ứng dụng desktop hoàn chỉnh với bộ đọc metadata và sóng FFT thời gian thực tự viết. Nhóm/em cũng nhìn nhận thẳng thắn các điểm có thể mở rộng thêm như lưu file playlist, tìm kiếm bài hát và hỗ trợ thêm định dạng nhạc. Em xin cảm ơn thầy/cô và sẵn sàng trả lời các câu hỏi."*
 
 ---
 
@@ -385,8 +384,8 @@ AI có thể tạo thêm 1–2 slide ẩn/dự phòng cuối bài hoặc giữ l
 
 Trước khi thuyết trình, hãy chạy `.\build_and_run.bat` và chụp lại 5 ảnh thực tế sau để thay thế vào các khung placeholder trong slide:
 
-1. **Giao diện chính — Dark Mode:** Đang phát một file `.mp3` có ảnh bìa bo góc, đầy đủ thông tin Nghệ sĩ / Album / Bitrate / Sample Rate và thẻ `ĐANG PHÁT` + `Tiếp theo`. *(Dùng cho Slide 1 & Slide 3)*
+1. **Giao diện chính — Dark Mode:** Đang phát một file `.mp3` có ảnh bìa bo góc, khu vực Hero thông tin bài hát + sóng nhạc FFT, toast nổi giữa cạnh trên và thẻ `ĐANG PHÁT` + `Tiếp theo`. *(Dùng cho Slide 1 & Slide 3)*
 2. **Giao diện chính — Light Mode:** Nhấn phím `T` để chuyển sang nền sáng `#F5FBF7`. *(Dùng cho Slide 3)*
-3. **Bảng phím tắt (`F1` / `?`):** Nhấn `F1` để chụp hộp thoại phím tắt 2 cột. *(Dùng cho Slide 11)*
-4. **Menu `Thêm nhạc`:** Bấm nút `Thêm nhạc` để mở dropdown *Thêm bài hát* / *Thêm thư mục* (hoặc chụp lúc hiển thị snackbar sau khi thêm nhạc). *(Dùng cho Slide 11)*
+3. **Xác nhận xóa inline & Bảng phím tắt (`F1` / `?`):** Chụp lúc bấm icon thùng rác hiện nút `[Xóa?]` + `(×)` trên dòng bài hát hoặc lúc mở hộp thoại phím tắt 2 cột. *(Dùng cho Slide 11)*
+4. **Menu `Thêm nhạc`:** Bấm nút `Thêm nhạc` để mở dropdown *Thêm bài hát* / *Thêm thư mục* (hoặc chụp toast thông báo khi thêm nhạc). *(Dùng cho Slide 11)*
 5. **Terminal kết quả Unit Test:** Chạy `.\build\Release\PlaylistTests.exe` chụp dòng `[PASS] Tat ca 8 nhom kiem thu da dat 100% (6115 kiem tra)!`. *(Dùng cho Slide 12)*

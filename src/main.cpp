@@ -13,11 +13,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -926,6 +928,138 @@ void drawIconWinClose(Vector2 c, Color col) {
   DrawLineEx({c.x + 4.8f, c.y - 4.8f}, {c.x - 4.8f, c.y + 4.8f}, 1.6f, col);
 }
 
+// --- Bộ phân tích phổ âm thanh thời gian thực (Cooley-Tukey Radix-2 FFT) ---
+constexpr int kFftSize = 1024;
+constexpr int kSpectrumBars = 36;
+
+std::mutex gAudioVisMutex;
+float gAudioRing[kFftSize] = {};
+int gAudioWritePos = 0;
+
+void clearAudioVisBuffer() {
+  std::lock_guard<std::mutex> lock(gAudioVisMutex);
+  std::memset(gAudioRing, 0, sizeof(gAudioRing));
+  gAudioWritePos = 0;
+}
+
+// Callback chạy trên audio thread của Raylib 5.5, nhận PCM float stereo đã trộn
+void audioSpectrumProcessor(void *bufferData, unsigned int frames) {
+  if (bufferData == nullptr || frames == 0) {
+    return;
+  }
+  const float *samples = static_cast<const float *>(bufferData);
+  std::lock_guard<std::mutex> lock(gAudioVisMutex);
+  for (unsigned int i = 0; i < frames; ++i) {
+    const float mono = 0.5f * (samples[i * 2] + samples[i * 2 + 1]);
+    gAudioRing[gAudioWritePos] = mono;
+    gAudioWritePos = (gAudioWritePos + 1) & (kFftSize - 1);
+  }
+}
+
+void computeRadix2Fft(std::complex<float> *data, int n) {
+  constexpr float kPi = 3.14159265358979323846f;
+  for (int i = 1, j = 0; i < n; ++i) {
+    int bit = n >> 1;
+    for (; (j & bit) != 0; bit >>= 1) {
+      j ^= bit;
+    }
+    j ^= bit;
+    if (i < j) {
+      std::swap(data[i], data[j]);
+    }
+  }
+
+  for (int len = 2; len <= n; len <<= 1) {
+    const float ang = -2.0f * kPi / static_cast<float>(len);
+    const std::complex<float> wlen(std::cos(ang), std::sin(ang));
+    const int half = len >> 1;
+    for (int i = 0; i < n; i += len) {
+      std::complex<float> w(1.0f, 0.0f);
+      for (int j = 0; j < half; ++j) {
+        const std::complex<float> u = data[i + j];
+        const std::complex<float> v = data[i + j + half] * w;
+        data[i + j] = u + v;
+        data[i + j + half] = u - v;
+        w *= wlen;
+      }
+    }
+  }
+}
+
+void updateRealSpectrumHeights(float (&heights)[kSpectrumBars], bool active,
+                               float volume, float dt) {
+  if (!active) {
+    const float decayStep = std::min(1.0f, dt * 9.0f);
+    for (int i = 0; i < kSpectrumBars; ++i) {
+      heights[i] += (4.0f - heights[i]) * decayStep;
+    }
+    return;
+  }
+
+  float localSamples[kFftSize] = {};
+  {
+    std::lock_guard<std::mutex> lock(gAudioVisMutex);
+    int readPos = gAudioWritePos;
+    for (int i = 0; i < kFftSize; ++i) {
+      localSamples[i] = gAudioRing[readPos];
+      readPos = (readPos + 1) & (kFftSize - 1);
+    }
+  }
+
+  constexpr float kPi = 3.14159265358979323846f;
+  const float invVol = 1.0f / std::max(0.15f, volume);
+  std::complex<float> fftBuf[kFftSize];
+  for (int i = 0; i < kFftSize; ++i) {
+    const float hann =
+        0.5f * (1.0f - std::cos((2.0f * kPi * static_cast<float>(i)) /
+                                static_cast<float>(kFftSize - 1)));
+    fftBuf[i] = std::complex<float>(localSamples[i] * hann * invVol, 0.0f);
+  }
+
+  computeRadix2Fft(fftBuf, kFftSize);
+
+  constexpr int kHalfBins = kFftSize / 2;
+  float mags[kHalfBins] = {};
+  const float normScale = 2.0f / static_cast<float>(kFftSize);
+  for (int k = 0; k < kHalfBins; ++k) {
+    mags[k] = std::abs(fftBuf[k]) * normScale;
+  }
+
+  // Ánh xạ logarit từ bin 1 (~45 Hz) tới bin 340 (~16 kHz) để dải Bass-Mid-Treble cân đối theo tai nghe
+  constexpr float kMaxBin = 340.0f;
+  for (int b = 0; b < kSpectrumBars; ++b) {
+    const float t0 = static_cast<float>(b) / static_cast<float>(kSpectrumBars);
+    const float t1 =
+        static_cast<float>(b + 1) / static_cast<float>(kSpectrumBars);
+    const float tMid =
+        (static_cast<float>(b) + 0.5f) / static_cast<float>(kSpectrumBars);
+
+    const int binStart = std::max(1, static_cast<int>(std::floor(std::pow(kMaxBin, t0))));
+    const int binEnd = std::clamp(static_cast<int>(std::floor(std::pow(kMaxBin, t1))),
+                                  binStart, kHalfBins - 1);
+
+    float peak = 0.0f;
+    if (binEnd > binStart) {
+      for (int k = binStart; k <= binEnd; ++k) {
+        peak = std::max(peak, mags[k]);
+      }
+    } else {
+      const float fBin = std::clamp(std::pow(kMaxBin, tMid), 1.0f,
+                                    static_cast<float>(kHalfBins - 2));
+      const int k0 = static_cast<int>(std::floor(fBin));
+      const float frac = fBin - static_cast<float>(k0);
+      peak = mags[k0] * (1.0f - frac) + mags[k0 + 1] * frac;
+    }
+
+    const float db = 20.0f * std::log10(peak + 1e-6f) + 8.0f * t0;
+    const float level = std::clamp((db + 54.0f) / 44.0f, 0.0f, 1.0f);
+    const float targetH = 4.0f + 24.0f * std::pow(level, 1.15f);
+
+    const float rate = (targetH > heights[b]) ? 24.0f : 9.0f;
+    heights[b] += (targetH - heights[b]) * std::min(1.0f, dt * rate);
+  }
+}
+
 } // namespace
 
 // --- Main ---
@@ -948,6 +1082,7 @@ int main(int argc, char *argv[]) {
                    static_cast<int>(640.0f * dpiScale));
   SetTargetFPS(60);
   InitAudioDevice();
+  AttachAudioMixedProcessor(audioSpectrumProcessor);
 
   const fs::path assetsDir = resolveAssetsDir();
   const fs::path fontsDir = assetsDir / "fonts";
@@ -998,7 +1133,10 @@ int main(int argc, char *argv[]) {
   // Hệ số biến hình nút Play/Pause (0: tròn khi tạm dừng, 1: bo góc vuông khi
   // đang phát)
   float fabMorph = 0.0f;
-  float spectrumHeights[36] = {};
+  float spectrumHeights[kSpectrumBars] = {};
+  for (float &h : spectrumHeights) {
+    h = 4.0f;
+  }
   int activeCursor = MOUSE_CURSOR_DEFAULT;
 
   constexpr float kSnackbarDuration = 3.2f;
@@ -1041,6 +1179,7 @@ int main(int argc, char *argv[]) {
     hasCurrentCover = false;
     isPlaying = false;
     isPaused = false;
+    clearAudioVisBuffer();
   };
 
   // Đăng ký callback để Playlist tự giải phóng stream audio trước khi delete
@@ -1116,7 +1255,7 @@ int main(int argc, char *argv[]) {
   // chưa nạp stream)
   auto togglePlayPause = [&]() {
     if (playlist.isEmpty()) {
-      setStatus("Danh sách đang rỗng, hãy thêm bài hát trước!", true);
+      setStatus("Danh sách đang rỗng, hãy thêm bài hát nhé", true);
       return;
     }
     if (!isMusicLoaded) {
@@ -1125,7 +1264,7 @@ int main(int argc, char *argv[]) {
       PauseMusicStream(currentMusic);
       isPlaying = false;
       isPaused = true;
-      setStatus("Đã tạm dừng phát nhạc.");
+      setStatus("Đã tạm dừng phát nhạc");
     } else if (isPaused) {
       ResumeMusicStream(currentMusic);
       isPlaying = true;
@@ -1158,7 +1297,7 @@ int main(int argc, char *argv[]) {
     return node;
   };
 
-  auto addSampleTracks = [&](bool playFirstIfEmpty) {
+  auto addSampleTracks = [&](bool playFirstIfEmpty, bool showToast = true) {
     ensureSampleMusicFiles(musicDir);
     const bool wasEmpty = playlist.isEmpty();
     int addedCount = 0;
@@ -1188,12 +1327,12 @@ int main(int argc, char *argv[]) {
         loadAndPlayCurrent(playFirstIfEmpty);
       }
       setStatus("Đã nạp " + std::to_string(addedCount) +
-                    " bài nhạc mẫu vào danh sách phát.",
-                false, playFirstIfEmpty);
+                    " bài nhạc mẫu vào danh sách phát",
+                false, showToast);
     }
   };
 
-  addSampleTracks(false);
+  addSampleTracks(false, false);
 
   bool isDraggingSeek = false;
   bool addMenuOpen = false;
@@ -1213,14 +1352,14 @@ int main(int argc, char *argv[]) {
 
     if (playlist.deleteSong(target)) {
       if (playlist.isEmpty()) {
-        setStatus("Đã xóa \"" + removedTitle + "\". Danh sách hiện đang rỗng.");
+        setStatus("Đã xóa \"" + removedTitle + "\". Danh sách hiện đang rỗng");
       } else if (deletedWasCurrent) {
         // Xóa bài đang phát -> dừng và nạp sẵn bài kế tiếp, không tự phát
         loadAndPlayCurrent(false);
         setStatus("Đã xóa \"" + removedTitle +
                   "\". Sẵn sàng: " + playlist.getCurrent()->title);
       } else {
-        setStatus("Đã xóa \"" + removedTitle + "\" khỏi danh sách phát.");
+        setStatus("Đã xóa \"" + removedTitle + "\" khỏi danh sách phát");
       }
     }
   };
@@ -1231,7 +1370,7 @@ int main(int argc, char *argv[]) {
                             bool autoPlayIfFirst) -> bool {
     const std::string cleaned = cleanPathInput(rawInput);
     if (cleaned.empty()) {
-      setStatus("Hãy bấm [Thêm nhạc] hoặc kéo thả file .mp3/.wav vào cửa sổ.",
+      setStatus("Hãy bấm [Thêm nhạc] hoặc kéo thả file .mp3/.wav vào cửa sổ",
                 true);
       return false;
     }
@@ -1256,7 +1395,7 @@ int main(int argc, char *argv[]) {
       loadAndPlayCurrent(autoPlayIfFirst);
     }
     setStatus("Đã thêm \"" + (added ? added->title : title) +
-              "\" vào danh sách phát.");
+              "\" vào danh sách phát");
     return true;
   };
 
@@ -1296,7 +1435,9 @@ int main(int argc, char *argv[]) {
 
   // --- Vòng lặp chính ---
   while (!WindowShouldClose()) {
-    const float dt = GetFrameTime();
+    // Giới hạn dt tối đa 50ms để khi đóng hộp thoại Windows hoặc kéo cửa sổ
+    // không làm nhảy animation và tắt mất toast
+    const float dt = std::min(GetFrameTime(), 0.05f);
     const float nowSec = static_cast<float>(GetTime());
 
     // Đồng bộ tọa độ chuột với tỷ lệ HiDPI của cửa sổ để vùng bấm khớp chính
@@ -1327,7 +1468,7 @@ int main(int argc, char *argv[]) {
       confirmDeleteAnim = 0.0f;
     }
 
-    // Cập nhật mượt hiệu ứng biến hình FAB, đĩa quay và sóng nhạc giả lập
+    // Cập nhật mượt hiệu ứng biến hình FAB, đĩa quay và phổ sóng FFT thời gian thực
     fabMorph +=
         ((isPlaying ? 1.0f : 0.0f) - fabMorph) * std::min(1.0f, dt * 11.0f);
 
@@ -1336,16 +1477,8 @@ int main(int argc, char *argv[]) {
       if (discAngle >= 360.0f)
         discAngle -= 360.0f;
     }
-    for (int i = 0; i < 36; ++i) {
-      float targetH = 4.0f;
-      if (isPlaying) {
-        const float wave1 = std::sin(nowSec * (4.5f + i * 0.45f) + i * 0.65f);
-        const float wave2 = std::cos(nowSec * (2.8f + i * 0.30f) - i * 0.35f);
-        targetH = 6.0f + 22.0f * (0.5f + 0.25f * wave1 + 0.25f * wave2);
-      }
-      spectrumHeights[i] +=
-          (targetH - spectrumHeights[i]) * std::min(1.0f, dt * 14.0f);
-    }
+    updateRealSpectrumHeights(
+        spectrumHeights, isPlaying && !isMuted && volume > 0.001f, volume, dt);
 
     // Bơm buffer cho stream âm thanh và tự động chuyển bài khi phát chạm cuối
     // file
@@ -1367,7 +1500,7 @@ int main(int argc, char *argv[]) {
           SeekMusicStream(currentMusic, 0.0f);
           isPlaying = false;
           isPaused = false;
-          setStatus("Đã phát hết danh sách (Lặp tất cả đang TẮT).");
+          setStatus("Đã phát hết danh sách (Lặp tất cả đang TẮT)");
         }
       }
     }
@@ -1386,8 +1519,8 @@ int main(int argc, char *argv[]) {
         }
       }
       if (added > 1) {
-        setStatus("Đã kéo thả thêm " + std::to_string(added) +
-                  " bài hát vào Playlist!");
+        setStatus("Đã thêm " + std::to_string(added) +
+                  " bài hát vào danh sách phát");
       }
       UnloadDroppedFiles(dropped);
     }
@@ -1426,22 +1559,22 @@ int main(int argc, char *argv[]) {
         if (res == MoveResult::Moved)
           loadAndPlayCurrent(true);
         else if (res == MoveResult::ReachedEnd)
-          setStatus("Đang ở bài cuối và Lặp vòng đang TẮT!", true);
+          setStatus("Đang ở bài cuối và Lặp vòng đang TẮT", true);
       } else if (IsKeyPressed(KEY_P)) {
         const MoveResult res = playlist.prevSong();
         if (res == MoveResult::Moved)
           loadAndPlayCurrent(true);
         else if (res == MoveResult::ReachedStart)
-          setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT!", true);
+          setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT", true);
       } else if (IsKeyPressed(KEY_R)) {
         playlist.toggleShuffle();
         setStatus(playlist.getShuffle()
-                      ? "Đã BẬT chế độ Ngẫu nhiên."
-                      : "Đã TẮT chế độ Ngẫu nhiên (chuyển bài tuần tự).");
+                      ? "Đã BẬT chế độ Ngẫu nhiên"
+                      : "Đã TẮT chế độ Ngẫu nhiên (chuyển bài tuần tự)");
       } else if (IsKeyPressed(KEY_L)) {
         playlist.toggleRepeatAll();
-        setStatus(playlist.getRepeatAll() ? "Đã BẬT Lặp toàn bộ danh sách."
-                                          : "Đã TẮT Lặp toàn bộ danh sách.");
+        setStatus(playlist.getRepeatAll() ? "Đã BẬT Lặp toàn bộ danh sách"
+                                          : "Đã TẮT Lặp toàn bộ danh sách");
       } else if (IsKeyPressed(KEY_T)) {
         isDarkTheme = !isDarkTheme;
         updateWindowChromeTheme(GetWindowHandle(), isDarkTheme);
@@ -1453,12 +1586,12 @@ int main(int argc, char *argv[]) {
           volumeBeforeMute = volume;
           if (isMusicLoaded)
             SetMusicVolume(currentMusic, 0.0f);
-          setStatus("Đã tắt tiếng (Mute).");
+          setStatus("Đã tắt tiếng (Mute)");
         } else {
           volume = volumeBeforeMute > 0.01f ? volumeBeforeMute : 0.6f;
           if (isMusicLoaded)
             SetMusicVolume(currentMusic, volume);
-          setStatus("Đã bật lại âm thanh.");
+          setStatus("Đã bật lại âm thanh");
         }
       } else if (IsKeyPressed(KEY_RIGHT) && isMusicLoaded) {
         const float len = GetMusicTimeLength(currentMusic);
@@ -1750,7 +1883,7 @@ int main(int argc, char *argv[]) {
                          th.secondaryContainer, th.onSecondaryContainer,
                          M3Icon::Plus, desiredCursor, allowBgInput)) {
       addMenuOpen = false;
-      addSampleTracks(false);
+      addSampleTracks(false, true);
     }
 
     DrawLine(static_cast<int>(leftPanel.x + 20),
@@ -2265,7 +2398,8 @@ int main(int argc, char *argv[]) {
         albumLine = "Năm " + curSong->year;
       }
 
-      // Tách riêng định dạng (MP3/WAV) và chuỗi thông số để dựng pill 2 tông màu
+      // Tách riêng định dạng (MP3/WAV) và chuỗi thông số để dựng pill 2 tông
+      // màu
       std::string extBadge =
           toUpperAscii(utf8ToPath(curSong->filePath).extension().string());
       if (!extBadge.empty() && extBadge.front() == '.')
@@ -2318,8 +2452,8 @@ int main(int argc, char *argv[]) {
         const Vector2 gSz =
             MeasureTextEx(pillBoldFont, genreFitted.c_str(), pillPx, 0.0f);
         const Rectangle gPill = {infoX, iy, gSz.x + padHorizontal, eyebrowH};
-        DrawRectangleRounded(gPill, cornerRoundness(gPill, eyebrowH * 0.5f),
-                             12, th.secondaryContainer);
+        DrawRectangleRounded(gPill, cornerRoundness(gPill, eyebrowH * 0.5f), 12,
+                             th.secondaryContainer);
         drawTextVN(pillBoldFont, genreFitted,
                    {gPill.x + (gPill.width - gSz.x) * 0.5f,
                     gPill.y + (gPill.height - gSz.y) * 0.5f - 0.5f},
@@ -2348,15 +2482,15 @@ int main(int argc, char *argv[]) {
         drawIconAlbumMini(
             {infoX + 7.0f * textScale, iy + albumPx * 0.5f + 0.5f},
             0.85f * textScale, th.onSurfaceVariant);
-        const std::string albumFitted =
-            fitTextUTF8(albumFont, albumLine, albumPx,
-                        std::max(40.0f, infoW - iconSpan));
+        const std::string albumFitted = fitTextUTF8(
+            albumFont, albumLine, albumPx, std::max(40.0f, infoW - iconSpan));
         drawTextVN(albumFont, albumFitted, {infoX + iconSpan, iy}, albumPx,
                    th.onSurfaceVariant);
         iy += albumPx;
       }
 
-      // Hàng 5: Thanh thông số kỹ thuật 2 tông màu (Badge định dạng + thông số Hi-Fi)
+      // Hàng 5: Thanh thông số kỹ thuật 2 tông màu (Badge định dạng + thông số
+      // Hi-Fi)
       if (hasTechPill) {
         iy += metaToPillGap;
         const float innerPad = 3.0f;
@@ -2369,10 +2503,9 @@ int main(int argc, char *argv[]) {
           extPillW = extSz.x + extPadX * 2.0f;
         }
 
-        const float gapAfterExt =
-            (!extBadge.empty() && !techDetails.empty())
-                ? std::round(10.0f * pillScale)
-                : 0.0f;
+        const float gapAfterExt = (!extBadge.empty() && !techDetails.empty())
+                                      ? std::round(10.0f * pillScale)
+                                      : 0.0f;
         const float rightPad = std::round(14.0f * pillScale);
         const float leftMargin =
             !extBadge.empty() ? (innerPad + extPillW) : rightPad;
@@ -2388,10 +2521,9 @@ int main(int argc, char *argv[]) {
               MeasureTextEx(pillRegFont, detailsFitted.c_str(), pillPx, 0.0f);
         }
 
-        const float totalTechW = std::min(
-            infoW,
-            leftMargin + gapAfterExt + detSz.x +
-                (!techDetails.empty() ? rightPad : innerPad));
+        const float totalTechW =
+            std::min(infoW, leftMargin + gapAfterExt + detSz.x +
+                                (!techDetails.empty() ? rightPad : innerPad));
         const Rectangle techPill = {infoX, iy, totalTechW, techPillH};
         const float techRnd = cornerRoundness(techPill, techPillH * 0.5f);
         const Color techBg =
@@ -2414,27 +2546,31 @@ int main(int argc, char *argv[]) {
 
         if (!detailsFitted.empty()) {
           const float detX = techPill.x + leftMargin + gapAfterExt;
-          drawTextVN(pillRegFont, detailsFitted,
-                     {detX, techPill.y + (techPill.height - detSz.y) * 0.5f -
-                                0.5f},
-                     pillPx, th.onSurfaceVariant);
+          drawTextVN(
+              pillRegFont, detailsFitted,
+              {detX, techPill.y + (techPill.height - detSz.y) * 0.5f - 0.5f},
+              pillPx, th.onSurfaceVariant);
         }
         iy += techPillH;
       }
 
-      // Hàng 6: Sóng nhạc chuyển sắc độ theo biên độ cột
+      // Hàng 6: Sóng nhạc FFT thời gian thực chuyển sắc độ theo biên độ cột
       const int numBars = std::clamp(static_cast<int>(infoW / 14.0f), 20, 36);
       const float barStep = infoW / static_cast<float>(numBars);
       const float barW = std::clamp(barStep * 0.56f, 5.0f, 10.0f);
       const float specBaseY = iy + specGapY + specMaxH;
+      const bool spectrumActive = isPlaying && !isMuted && volume > 0.001f;
       for (int s = 0; s < numBars; ++s) {
-        const float h = std::min(specMaxH, spectrumHeights[s] * uiScale);
+        const int bandIdx =
+            (numBars > 1) ? ((s * (kSpectrumBars - 1)) / (numBars - 1)) : 0;
+        const float h = std::min(specMaxH, spectrumHeights[bandIdx] * uiScale);
         const float bx =
             infoX + static_cast<float>(s) * barStep + (barStep - barW) * 0.5f;
         const float by = specBaseY - h;
         Color barCol = th.surfaceHighest;
-        if (isPlaying) {
-          const float amp = std::clamp(h / std::max(1.0f, specMaxH), 0.0f, 1.0f);
+        if (spectrumActive) {
+          const float amp =
+              std::clamp(h / std::max(1.0f, specMaxH), 0.0f, 1.0f);
           barCol = colorWithAlpha(
               th.primary, static_cast<unsigned char>(135.0f + 120.0f * amp));
         }
@@ -2463,7 +2599,9 @@ int main(int argc, char *argv[]) {
       const float barW = std::clamp(barStep * 0.56f, 5.0f, 10.0f);
       const float specBaseY = infoY + emptyBlockH + specGapY + specMaxH;
       for (int s = 0; s < numBars; ++s) {
-        const float h = std::min(specMaxH, spectrumHeights[s] * uiScale);
+        const int bandIdx =
+            (numBars > 1) ? ((s * (kSpectrumBars - 1)) / (numBars - 1)) : 0;
+        const float h = std::min(specMaxH, spectrumHeights[bandIdx] * uiScale);
         const float bx =
             infoX + static_cast<float>(s) * barStep + (barStep - barW) * 0.5f;
         const float by = specBaseY - h;
@@ -2631,9 +2769,9 @@ int main(int argc, char *argv[]) {
       if (res == MoveResult::Moved)
         loadAndPlayCurrent(true);
       else if (res == MoveResult::ReachedStart)
-        setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT!", true);
+        setStatus("Đang ở bài đầu tiên và Lặp vòng đang TẮT", true);
       else
-        setStatus("Danh sách đang rỗng!", true);
+        setStatus("Danh sách đang rỗng", true);
     }
 
     const Vector2 nextCenter = {centerX + prevNextOffset, ctrlCenterY};
@@ -2653,9 +2791,9 @@ int main(int argc, char *argv[]) {
       if (res == MoveResult::Moved)
         loadAndPlayCurrent(true);
       else if (res == MoveResult::ReachedEnd)
-        setStatus("Đang ở bài cuối cùng và Lặp vòng đang TẮT!", true);
+        setStatus("Đang ở bài cuối cùng và Lặp vòng đang TẮT", true);
       else
-        setStatus("Danh sách đang rỗng!", true);
+        setStatus("Danh sách đang rỗng", true);
     }
 
     const Vector2 randCenter = {centerX - sideOffset, ctrlCenterY};
@@ -2674,8 +2812,8 @@ int main(int argc, char *argv[]) {
     if (randHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
       playlist.toggleShuffle();
       setStatus(playlist.getShuffle()
-                    ? "Đã BẬT chế độ Ngẫu nhiên."
-                    : "Đã TẮT chế độ Ngẫu nhiên (Danh sách sẽ phát tuần tự).");
+                    ? "Đã BẬT chế độ Ngẫu nhiên"
+                    : "Đã TẮT chế độ Ngẫu nhiên (Danh sách sẽ phát tuần tự)");
     }
 
     const Vector2 repCenter = {centerX + sideOffset, ctrlCenterY};
@@ -2693,8 +2831,8 @@ int main(int argc, char *argv[]) {
                    repOn ? th.onSecondaryContainer : th.onSurfaceVariant);
     if (repHover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
       playlist.toggleRepeatAll();
-      setStatus(playlist.getRepeatAll() ? "Đã BẬT chế độ Lặp vòng."
-                                        : "Đã TẮT chế độ Lặp vòng.");
+      setStatus(playlist.getRepeatAll() ? "Đã BẬT chế độ Lặp vòng"
+                                        : "Đã TẮT chế độ Lặp vòng");
     }
     curY += ctrlBodyH + ctrlToDockGap;
 
@@ -2730,10 +2868,12 @@ int main(int argc, char *argv[]) {
         volumeBeforeMute = volume;
         if (isMusicLoaded)
           SetMusicVolume(currentMusic, 0.0f);
+        setStatus("Đã tắt tiếng (Mute)");
       } else {
         volume = volumeBeforeMute > 0.01f ? volumeBeforeMute : 0.6f;
         if (isMusicLoaded)
           SetMusicVolume(currentMusic, volume);
+        setStatus("Đã bật lại âm thanh");
       }
     }
 
@@ -2912,8 +3052,8 @@ int main(int argc, char *argv[]) {
               }
             });
             if (pickedCount > 1) {
-              setStatus("Đã chọn và thêm " + std::to_string(pickedCount) +
-                        " bài hát vào Playlist!");
+              setStatus("Đã thêm " + std::to_string(pickedCount) +
+                        " bài hát vào danh sách phát");
             }
           } else {
             std::string folderUtf8;
@@ -3221,6 +3361,7 @@ int main(int argc, char *argv[]) {
   unloadFontSafe(fonts.heroReg);
   unloadFontSafe(fonts.heroMed);
   unloadFontSafe(fonts.heroBold);
+  DetachAudioMixedProcessor(audioSpectrumProcessor);
   CloseAudioDevice();
   CloseWindow();
 
